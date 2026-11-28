@@ -24,6 +24,12 @@ OPENCODE_EXTENDED_FOOTER = (
 )
 AGY_IDLE = f"{RULE}\n>\n{RULE}\n? for shortcuts                Gemini"
 AGY_ACTIVE = f"{RULE}\n>\n{RULE}\nesc to cancel                Gemini"
+AGY_BACKGROUND_TASKS = (
+    f"{RULE}\n>\n{RULE}\n"
+    "  ✓ [15:16:07] prepare input completed\n"
+    "  ● [15:17:12] wait for result running\n"
+    f"{RULE}\n? for shortcuts                Gemini"
+)
 AGY_QUEUED = (
     "▸ Follow-up question (alt+m to send immediately)\n"
     f"{RULE}\n>\n{RULE}\n"
@@ -169,6 +175,11 @@ def test_opencode_selectors_can_keep_the_idle_footer(heading):
             "working",
         ),
         (f"{AGY_QUEUED}\n{AGY_IDLE}", "waiting_human"),
+        (AGY_BACKGROUND_TASKS, "running_command"),
+        (AGY_BACKGROUND_TASKS.replace("● [15:17:12] wait for result running",
+                                      "✓ [15:17:12] wait for result completed"), "waiting_human"),
+        (f"{AGY_BACKGROUND_TASKS}\n{AGY_IDLE}", "waiting_human"),
+        (AGY_BACKGROUND_TASKS.replace("\n>\n", "\nTranscript text\n"), "unknown"),
         (f"⡿ Updating the output\n└ Waiting for a result\n{AGY_ACTIVE}", "working"),
         (f"Running command... 18s\n{AGY_ACTIVE}", "running_command"),
         (f"esc to cancel\nEarlier output\n{AGY_IDLE}", "waiting_human"),

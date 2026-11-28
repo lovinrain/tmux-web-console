@@ -205,6 +205,9 @@ AGY_FOOTER_PATTERN = re.compile(
     re.IGNORECASE,
 )
 AGY_PROMPT_PATTERN = re.compile(r"\s*>(?:\s|$)")
+AGY_TASK_ROW_PATTERN = re.compile(
+    r"\s*(?P<icon>[^\w\s])\s+\[\d{2}:\d{2}:\d{2}\]\s+(?P<task>\S.*)"
+)
 AGY_CHECKLIST_PATTERN = re.compile(r"\s*\d+/\d+ steps\b.*")
 AGY_ACTIVITY_PATTERN = re.compile(
     r"\s*(?:[^\w\s]\s+)?(?P<operation>Thinking|Running command)(?:\.\.\.|…)"
@@ -754,13 +757,24 @@ def _agy_screen_state(lines: list[str], _title: str) -> AgentState:
     ):
         return AgentState("waiting_human", "Antigravity CLI is waiting on an approval decision")
     controls = AGY_FOOTER_PATTERN.match(footer[-1]) if footer else None
-    if len(footer) < 4 or controls is None or not PROMPT_RULE_PATTERN.fullmatch(footer[-2]):
+    bottom_rule = len(footer) - 2
+    if len(footer) < 4 or controls is None or not PROMPT_RULE_PATTERN.fullmatch(footer[bottom_rule]):
         return AgentState("unknown", "Antigravity CLI input controls are not recognized")
-    for index in reversed(range(len(footer) - 2)):
+    background_running = False
+    for index in reversed(range(bottom_rule)):
         if not PROMPT_RULE_PATTERN.fullmatch(footer[index]):
             continue
         if not AGY_PROMPT_PATTERN.match(footer[index + 1]):
-            break
+            # The task panel can sit between the composer and its shortcut hint.
+            tasks = [AGY_TASK_ROW_PATTERN.fullmatch(line) for line in footer[index + 1:bottom_rule]]
+            if not tasks or any(task is None for task in tasks):
+                break
+            background_running |= any(
+                task is not None and task["icon"] == "●" and task["task"].rstrip().endswith(" running")
+                for task in tasks
+            )
+            bottom_rule = index
+            continue
         for line in reversed(footer[max(0, index - 6):index]):
             if not line.strip() or AGY_CHECKLIST_PATTERN.fullmatch(line):
                 continue
@@ -772,6 +786,8 @@ def _agy_screen_state(lines: list[str], _title: str) -> AgentState:
             break
         if controls["active"]:
             return AgentState("working", "Antigravity CLI is running a turn")
+        if background_running:
+            return AgentState("running_command", "Antigravity CLI has a running background command")
         return AgentState("waiting_human", "Antigravity CLI is idle at its input prompt")
     return AgentState("unknown", "Antigravity CLI input controls are not recognized")
 
