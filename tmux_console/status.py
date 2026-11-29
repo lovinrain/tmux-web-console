@@ -199,9 +199,11 @@ OPENCODE_SELECTOR_PATTERN = re.compile(
     r"\s*(?:Commands|Select model|Search (?:commands|models))\s{2,}esc\s*"
 )
 OPENCODE_COMPOSER_RULE_PATTERN = re.compile(r"\s*╹▀{3,}\s*")
+# A draft can hide the shortcut hint while the model and effort remain visible.
 AGY_FOOTER_PATTERN = re.compile(
     r"\s*(?:(?P<active>esc to cancel|Press \S+ to edit queued messages)"
-    r"|\? for shortcuts)(?:\s|$)",
+    r"|\? for shortcuts)(?:\s|$)"
+    r"|\s{2,}\S.*\s+·\s+(?:low|medium|high|xhigh|max)\s*$",
     re.IGNORECASE,
 )
 AGY_PROMPT_PATTERN = re.compile(r"\s*>(?:\s|$)")

@@ -24,6 +24,7 @@ OPENCODE_EXTENDED_FOOTER = (
 )
 AGY_IDLE = f"{RULE}\n>\n{RULE}\n? for shortcuts                Gemini"
 AGY_ACTIVE = f"{RULE}\n>\n{RULE}\nesc to cancel                Gemini"
+AGY_DRAFT = f"{RULE}\n> Unsent draft\n{RULE}\n" + "Gemini 4 Carbon · high".rjust(len(RULE))
 AGY_BACKGROUND_TASKS = (
     f"{RULE}\n>\n{RULE}\n"
     "  ✓ [15:16:07] prepare input completed\n"
@@ -169,6 +170,12 @@ def test_opencode_selectors_can_keep_the_idle_footer(heading):
     ("screen", "expected"),
     [
         (AGY_IDLE, "waiting_human"),
+        pytest.param(AGY_DRAFT, "waiting_human", id="parked-with-draft"),
+        pytest.param(f"Thinking... 12s\n{AGY_DRAFT}", "working", id="thinking-with-draft"),
+        pytest.param(
+            AGY_DRAFT.replace("> Unsent draft", "Previous transcript text"), "unknown",
+            id="model-footer-without-composer",
+        ),
         (AGY_ACTIVE, "working"),
         (
             f"⣽  1/2 steps · Running command...\n  ⎿  ✓ Prepare input\n     ● Run command\n{AGY_QUEUED}",
