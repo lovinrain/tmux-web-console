@@ -15,6 +15,7 @@ import { terminalWebSocketUrl, type WorkspaceViewIdentity } from "../api";
 import { attachCodexComposerTheme } from "../codexComposerTheme";
 import { stripCopilotCopyBorder } from "../copilotClipboard";
 import { attachCopilotPromptTheme } from "../copilotPromptTheme";
+import { attachOmpPromptTheme } from "../ompPromptTheme";
 import {
   desktopAttachmentsAvailable,
   MAX_ATTACHMENT_UPLOAD_BATCH,
@@ -1056,7 +1057,9 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       // OMP can emit a fixed draft color designed for a different terminal background.
       terminal.options.minimumContrastRatio = agentKind === "omp" ? 4.5 : 1;
       const attachTheme = agentKind === "codex" ? attachCodexComposerTheme
-        : agentKind === "copilot" ? attachCopilotPromptTheme : null;
+        : agentKind === "copilot" ? attachCopilotPromptTheme
+        : agentKind === "omp" ? attachOmpPromptTheme
+        : null;
       if (!attachTheme) return;
       const adapter = attachTheme(terminal, theme, terminalTheme.background);
       promptThemeRef.current = adapter;

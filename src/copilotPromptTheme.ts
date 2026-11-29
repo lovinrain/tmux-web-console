@@ -64,7 +64,7 @@ function promptRows(terminal: Terminal): TerminalThemeRow[] {
     sentRight = sentStart ?? (continuation ? sentRight : undefined);
 
     const right = composer && y >= composer.top && y < composer.bottom ? composer.right : sentRight;
-    if (right !== undefined) rows.push({ y, spans: highlightSpans(line, 0, right, true) });
+    if (right !== undefined) rows.push({ y, spans: highlightSpans(line, 0, right, (cell) => cell.isBgDefault()) });
   }
   return rows;
 }

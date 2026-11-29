@@ -194,13 +194,22 @@ test("Copilot highlights user prompts and the composer in both themes", async ({
   }
 });
 
-test("OMP draft text stays readable across browser themes", async ({ context, page }) => {
+test("OMP submitted prompts and draft stay readable across browser themes", async ({ context, page }) => {
   const session = `muxdeck-theme-${process.pid}-omp`;
-  // OMP's light theme paints draft text as explicit black on the terminal background.
   const fixture = [
     "import ctypes, os, sys, tty",
     "assert ctypes.CDLL(None).prctl(15, b'omp', 0, 0, 0) == 0",
     "tty.setraw(sys.stdin.fileno())",
+    "width = os.get_terminal_size().columns - 1",
+    "def bubble(bg, fg, *lines):",
+    "    pad = ' ' * width",
+    "    rows = [pad, *[(' ' + line).ljust(width) for line in lines], pad]",
+    "    for row in rows:",
+    "        sys.stdout.write(f'\\x1b[{bg};{fg}m{row}\\x1b[0m\\r\\n')",
+    "bubble('48;5;233', '38;5;254', 'Submitted request', 'Continued on a second line')",
+    "bubble('48;2;241;241;241', '38;2;0;0;0', 'Request from a light OMP theme')",
+    "sys.stdout.write('\\x1b[48;5;233mFixed-color output\\x1b[0m\\r\\n')",
+    "sys.stdout.flush()",
     "os.write(1, b'OMP_EDITOR_READY\\r\\n')",
     "while data := os.read(0, 4096):",
     "    os.write(1, b'\\x1b[38;5;16m' + data)",
@@ -210,6 +219,7 @@ test("OMP draft text stays readable across browser themes", async ({ context, pa
     "bash", "--noprofile", "--norc", "-c", 'exec -a omp python3 -c "$1"', "fixture", fixture,
   ]);
   try {
+    execFileSync("tmux", [...tmux, "set-option", "-as", "terminal-features", ",xterm-256color:RGB"]);
     expect((await context.request.post("/mux/api/auth/login", {
       data: { username: E2E_AUTH_USERNAME, password: E2E_AUTH_PASSWORD },
     })).ok()).toBe(true);
@@ -224,23 +234,38 @@ test("OMP draft text stays readable across browser themes", async ({ context, pa
     await expect(page.locator(".xterm-rows")).toContainText("OMP_EDITOR_READY");
     await page.locator(".xterm-helper-textarea").focus();
     await page.keyboard.type("OMP_DRAFT");
-    const draft = page.locator(".xterm-rows span").filter({ hasText: "OMP_DRAFT" });
-    await expect(draft).toBeVisible();
-    await expect.poll(() => draft.evaluate((text) => {
-      const viewport = text.closest(".xterm-scrollable-element")!;
-      const luminance = (color: string) => {
-        const [r, g, b] = color.match(/\d+/g)!.map((channel) => Number(channel) / 255)
-          .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      };
-      const foreground = luminance(getComputedStyle(text).color);
-      const background = luminance(getComputedStyle(viewport).backgroundColor);
-      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
-    })).toBeGreaterThanOrEqual(4.5);
+    const textContrast = (content: string) =>
+      page.locator(".xterm-rows > div").filter({ hasText: content }).evaluate((row) => {
+        const viewport = row.closest(".xterm-scrollable-element")!;
+        const luminance = (color: string) => {
+          const [r, g, b] = color.match(/\d+/g)!.map((channel) => Number(channel) / 255)
+            .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const viewportBackground = getComputedStyle(viewport).backgroundColor;
+        const ratios = Array.from(row.children).filter((cell) => cell.textContent?.trim()).map((cell) => {
+          const style = getComputedStyle(cell);
+          const foreground = luminance(style.color);
+          const background = luminance(style.backgroundColor === "rgba(0, 0, 0, 0)"
+            ? viewportBackground : style.backgroundColor);
+          return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+        });
+        return ratios.length ? Math.min(...ratios) : 0;
+      });
 
-    await page.getByTitle("Switch to light theme", { exact: true }).click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    await expect(draft).toHaveCSS("color", "rgb(0, 0, 0)");
+    for (const [theme, fill] of [["dark", "rgb(59, 62, 60)"], ["light", "rgb(210, 210, 205)"]]) {
+      if (theme === "light") {
+        await page.getByTitle("Switch to light theme", { exact: true }).click();
+      }
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      for (const line of ["Submitted request", "Continued on a second line", "Request from a light OMP theme"]) {
+        await expect.poll(() => backgrounds(page, line), { message: line }).toEqual([fill]);
+        await expect.poll(() => textContrast(line), { message: line }).toBeGreaterThanOrEqual(4.5);
+      }
+      await expect.poll(() => backgrounds(page, "Fixed-color output")).toEqual(["rgb(18, 18, 18)"]);
+      await expect.poll(() => textContrast("OMP_DRAFT")).toBeGreaterThanOrEqual(4.5);
+      await page.screenshot({ path: `artifacts/omp-prompts-${theme}.png`, animations: "disabled" });
+    }
     expect(terminalConnections).toBe(1);
   } finally {
     execFileSync("tmux", [...tmux, "kill-session", "-t", `=${session}`]);

@@ -1,4 +1,4 @@
-import type { IBufferLine, IDisposable, IMarker, Terminal } from "@xterm/xterm";
+import type { IBufferCell, IBufferLine, IDisposable, IMarker, Terminal } from "@xterm/xterm";
 import { TERMINAL_THEMES, type TerminalThemeMode } from "./terminalTheme";
 
 export interface TerminalThemeRow {
@@ -28,15 +28,17 @@ export function shadeTerminalBackground(
 }
 
 export function highlightSpans(
-  line: IBufferLine, left: number, right: number, defaultBackgroundOnly = false,
+  line: IBufferLine,
+  left: number,
+  right: number,
+  include: (cell: IBufferCell) => boolean = () => true,
 ): TerminalThemeRow["spans"] {
   const spans: TerminalThemeRow["spans"] = [];
   let start: number | null = null;
   for (let x = left; x <= right; x += 1) {
     const cell = x < right ? line.getCell(x) : undefined;
     // Keep application selection and reverse video above the row highlight.
-    const highlight = x < right && !cell?.isInverse()
-      && (!defaultBackgroundOnly || cell?.isBgDefault());
+    const highlight = cell && !cell.isInverse() && include(cell);
     if (highlight && start === null) start = x;
     if (!highlight && start !== null) {
       spans.push({ x: start, width: x - start });
