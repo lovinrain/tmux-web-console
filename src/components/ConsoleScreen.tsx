@@ -3440,11 +3440,7 @@ export function ConsoleScreen({
         applicationScrollPending={applicationScrollPendingTargets.has(scrollTargetKey)}
         returnScrollMode={returnScrollMode}
         onSend={(data) => terminalRef.current?.send(data) ?? false}
-        onSubmit={(data, terminator) => {
-          const terminal = terminalRef.current;
-          if (heldView.snapshot && !terminal?.navigateHistory("exit", false)) return Promise.resolve(false);
-          return terminal?.submit(data, terminator) ?? Promise.resolve(false);
-        }}
+        onSubmit={(data, terminator) => terminalRef.current?.submit(data, terminator) ?? Promise.resolve(false)}
         onSubmitKeepingView={session && !mobileLayout ? heldView.submitKeepingView : undefined}
         onAddToMemo={session ? addDraftToMemo : undefined}
         onConsumeMemo={session ? consumeStagedMemo : undefined}

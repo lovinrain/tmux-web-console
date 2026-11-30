@@ -1324,8 +1324,9 @@ describe("LiveTerminal desktop attachment drops", () => {
       data: string;
     };
     expect(frame).toMatchObject({
-      type: "input",
+      type: "submit",
       data: "/uploads/context.json ",
+      terminator: "none",
     });
     expect(frame.data).not.toContain("\r");
     expect(onUploadAttachment).toHaveBeenCalledOnce();

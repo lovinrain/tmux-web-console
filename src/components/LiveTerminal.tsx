@@ -23,10 +23,7 @@ import {
   type SessionAttachmentUploader,
 } from "../attachments";
 import { CloseIcon, AttachmentIcon } from "../icons";
-import {
-  prepareTerminalSubmission,
-  type TerminalSubmissionTerminator,
-} from "../terminalInput";
+import type { TerminalSubmissionTerminator } from "../terminalInput";
 import { TerminalFileLinkProvider } from "../terminalFileLinks";
 import { captureTerminal, type TerminalCaptureSnapshot } from "../terminalCapture";
 import type { TerminalRowTheme } from "../terminalRowTheme";
@@ -51,7 +48,7 @@ export interface LiveTerminalHandle {
   submit: (data: string, terminator: TerminalSubmissionTerminator) => Promise<boolean>;
   focus: () => void;
   redraw: () => boolean;
-  navigateHistory: (action: TerminalHistoryAction, notify?: boolean) => boolean;
+  navigateHistory: (action: TerminalHistoryAction) => boolean;
   scrollApplication: (direction: "up" | "down", profile: ApplicationScrollProfile) => Promise<ApplicationScrollResult>;
   jumpToLive: () => void;
 }
@@ -490,14 +487,13 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       redraw() {
         return redrawRef.current?.() ?? false;
       },
-      navigateHistory(action, notify = true) {
+      navigateHistory(action) {
         const socket = socketRef.current;
         if (socket?.readyState !== WebSocket.OPEN) return false;
         const requests = historyRequestsRef.current.get(socket) ?? [];
         // The server replies in request order. Capture the callback now so an
         // ACK cannot update a different session after the view switches.
-        // Quiet exits prepare a submission without the UI's application-scroll fallback.
-        requests.push({ action, onResult: notify ? historyNavigationRef.current : undefined });
+        requests.push({ action, onResult: historyNavigationRef.current });
         historyRequestsRef.current.set(socket, requests);
         try {
           socket.send(JSON.stringify({ type: "history", action }));
@@ -805,6 +801,11 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         if (!pending) return;
         window.clearTimeout(pending.timer);
         pendingSubmissions.delete(id);
+        if (accepted) {
+          terminal.scrollToBottom();
+          setAwayFromLive(false);
+          historyNavigationRef.current?.("exit", "accepted");
+        }
         pending.resolve(accepted);
       };
 
@@ -816,16 +817,11 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         const socket = socketRef.current;
         if (socket?.readyState !== WebSocket.OPEN || terminalRef.current !== terminal) return false;
         const id = nextSubmissionId();
-        const prepared = prepareTerminalSubmission(
-          data,
-          terminator,
-          terminal.modes.bracketedPasteMode,
-        );
         return new Promise<boolean>((resolve) => {
           const timer = window.setTimeout(() => settleSubmission(id, false), SUBMISSION_TIMEOUT_MS);
           pendingSubmissions.set(id, { resolve, timer });
           try {
-            socket.send(JSON.stringify({ type: "input", id, data: prepared }));
+            socket.send(JSON.stringify({ type: "submit", id, data, terminator }));
           } catch {
             settleSubmission(id, false);
           }

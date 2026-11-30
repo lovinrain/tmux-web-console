@@ -92,6 +92,9 @@ TERMINATE_IDENTITY_MISMATCH = "MUXDECK_SESSION_IDENTITY_CHANGED"
 TERMINAL_HISTORY_ACTIONS = frozenset(
     {"page-up", "page-down", "line-up", "line-down", "exit"}
 )
+COPY_MODE_OR_LIVE = "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}"
+CANCEL_COPY_MODE = 'if-shell -F "#{==:#{pane_mode},copy-mode}" "send-keys -X cancel"'
+STAGED_INPUT_TERMINATORS = {"none": b"", "enter": b"\r", "tab": b"\t"}
 APPLICATION_SCROLL_DIRECTIONS = frozenset({"up", "down"})
 APPLICATION_SCROLL_PROFILES = frozenset({"wheel", "alt-wheel", "claude", "codex"})
 CLAUDE_SCROLL_SETTLE_SECONDS = 0.22
@@ -1122,7 +1125,7 @@ class TmuxClient:
             "exit": "send-keys -X cancel",
         }
         if action in {"page-up", "line-up"}:
-            mode_condition = "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}"
+            mode_condition = COPY_MODE_OR_LIVE
         else:
             mode_condition = "#{==:#{pane_mode},copy-mode}"
         return await self._dispatch_client_command(
@@ -1132,6 +1135,48 @@ class TmuxClient:
             mode_condition,
             rejection_message="tmux client rejected the terminal history action",
         )
+
+    async def submit_terminal_input(
+        self, client_pid: int, session_id: str, data: bytes, terminator: str,
+    ) -> None:
+        """Leave history and queue a staged submission in the attached pane."""
+        session_id = validate_tmux_session_id(session_id)
+        if terminator not in STAGED_INPUT_TERMINATORS:
+            raise ValueError("invalid staged input terminator")
+        key = STAGED_INPUT_TERMINATORS[terminator]
+        buffer_name = f"muxdeck-staged-{secrets.token_hex(12)}"
+        key_buffer = f"{buffer_name}-key" if key else None
+        accepts_input = (
+            "#{&&:#{==:#{pane_dead},0},#{&&:#{==:#{pane_input_off},0},"
+            "#{!=:#{@muxdeck_input_owner},stdio}}}"
+        )
+        condition = f"#{{&&:{COPY_MODE_OR_LIVE},{accepts_input}}}"
+        async with self._history_dispatch_lock:
+            try:
+                # Load the draft via stdin and let tmux bracket it according
+                # to the receiving pane. The requested key follows the paste.
+                await self._run_command(
+                    [*self.command_prefix, "load-buffer", "-b", buffer_name, "-"],
+                    input_data=data.replace(b"\r\n", b"\n"),
+                )
+                commands = f"{CANCEL_COPY_MODE} ; paste-buffer -d -p -b {buffer_name}"
+                if key_buffer:
+                    await self._run_command(
+                        [*self.command_prefix, "load-buffer", "-b", key_buffer, "-"],
+                        input_data=key,
+                    )
+                    commands += f" ; paste-buffer -d -r -b {key_buffer}"
+                await self._dispatch_client_command(
+                    client_pid,
+                    session_id,
+                    commands,
+                    condition,
+                    rejection_message="the attached tmux pane did not accept staged input",
+                )
+            finally:
+                await self._delete_buffer_exact(buffer_name)
+                if key_buffer:
+                    await self._delete_buffer_exact(key_buffer)
 
     async def navigate_application_scroll(
         self,
@@ -1185,9 +1230,6 @@ class TmuxClient:
         set_buffer_command = (
             f'set-buffer -b {buffer_name} "\\033[<{button};{column};{row}M"'
         )
-        cancel_copy_mode = (
-            'if-shell -F "#{==:#{pane_mode},copy-mode}" "send-keys -X cancel"'
-        )
         wheel_commands = (
             # -C runs tmux commands, without a shell. It expands the numeric
             # coordinates in the guarded client's command context.
@@ -1197,7 +1239,6 @@ class TmuxClient:
             # Named buffers leave existing buffers and the clipboard intact.
             f"paste-buffer -r -d -b {buffer_name}"
         )
-        allowed_mode = "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}"
         if profile == "codex":
             # Codex accepts SGR events even when it disables mouse capture to
             # honor tmux's mouse=off. Verify the foreground process here and
@@ -1215,14 +1256,14 @@ class TmuxClient:
                 "have SGR mouse reporting enabled and accept input."
             )
         input_enabled = "#{&&:#{==:#{pane_dead},0},#{==:#{pane_input_off},0}}"
-        condition = f"#{{&&:{allowed_mode},#{{&&:{receiver_ready},{input_enabled}}}}}"
+        condition = f"#{{&&:{COPY_MODE_OR_LIVE},#{{&&:{receiver_ready},{input_enabled}}}}}"
         if expected_pane is not None:
             condition = f"#{{&&:{condition},#{{==:#{{pane_id}},{expected_pane}}}}}"
         capture_buffer = (
             f"{buffer_name}-before" if profile == "claude" and verify_movement else None
         )
         codex_view_buffer = f"{buffer_name}-codex-view" if profile == "codex" else None
-        commands = f"{cancel_copy_mode} ; "
+        commands = f"{CANCEL_COPY_MODE} ; "
         if capture_buffer is not None:
             commands += f"capture-pane -b {capture_buffer} ; "
         commands += wheel_commands
@@ -1282,7 +1323,7 @@ class TmuxClient:
                     await self._dispatch_client_command(
                         client_pid,
                         session_id,
-                        f"{cancel_copy_mode} ; {wheel_commands}",
+                        f"{CANCEL_COPY_MODE} ; {wheel_commands}",
                         f"#{{&&:{condition},{same_pane}}}",
                         rejection_message=(
                             "Application scroll retry cancelled: the active pane "

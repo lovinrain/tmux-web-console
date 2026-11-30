@@ -14,7 +14,7 @@ function capture(): TerminalCaptureSnapshot {
 }
 
 function setup() {
-  const target = { capture: vi.fn(async () => capture()), navigateHistory: vi.fn(() => true), submit: vi.fn(async () => true) };
+  const target = { capture: vi.fn(async () => capture()), submit: vi.fn(async () => true) };
   const terminal = { current: target as unknown as LiveTerminalHandle | null };
   const hook = renderHook(({ context, enabled }) => useHeldTerminalView(terminal, context, enabled), {
     initialProps: { context: "session-1:pane-1", enabled: true },
@@ -37,8 +37,6 @@ describe("useHeldTerminalView", () => {
     await act(async () => { expect(await result.current.submitKeepingView("first question", "enter")).toBe(true); });
     expect(target.capture).toHaveBeenCalledOnce();
     expect(target.capture.mock.invocationCallOrder[0]).toBeLessThan(target.submit.mock.invocationCallOrder[0]);
-    expect(target.navigateHistory).toHaveBeenCalledWith("exit", false);
-    expect(target.navigateHistory.mock.invocationCallOrder[0]).toBeLessThan(target.submit.mock.invocationCallOrder[0]);
     const original = result.current.snapshot;
     expect(original?.url).toBe("blob:held-view");
     await act(async () => { expect(await result.current.submitKeepingView("second question", "enter")).toBe(true); });

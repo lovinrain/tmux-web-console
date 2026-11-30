@@ -92,10 +92,7 @@ export function useHeldTerminalView(
       }
     }
     if (!stillCurrent()) return false;
-    // Both frames use this attachment's ordered WebSocket. The guarded history
-    // exit is processed before input and never sends a key to the application.
-    if (!target.navigateHistory("exit", false)) return false;
-    // Transport failures retain both the image and draft. No automatic retry.
+    // The staged send leaves tmux history while the captured image stays visible.
     try { return await target.submit(data, terminator); } catch { return false; }
   }, [terminal, revoke]);
 

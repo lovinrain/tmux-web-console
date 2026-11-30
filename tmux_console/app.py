@@ -6502,7 +6502,7 @@ def create_app(
                         app[WORKSPACE_VIEWS_KEY].resize(view_token, resized_cols, resized_rows)
                     elif payload.get("type") == "viewFocus" and isinstance(payload.get("active"), bool):
                         await app[WORKSPACE_VIEWS_KEY].focus(view_token, payload["active"])
-                    elif payload.get("type") == "input":
+                    elif payload.get("type") in ("input", "submit"):
                         input_id = payload.get("id")
                         input_data = payload.get("data")
                         if (
@@ -6520,7 +6520,20 @@ def create_app(
                                 pass
                             else:
                                 if len(encoded) <= MAX_INPUT_BYTES:
-                                    accepted = await bridge.write(encoded)
+                                    if payload["type"] == "input":
+                                        accepted = await bridge.write(encoded)
+                                    elif encoded and isinstance(terminator := payload.get("terminator"), str):
+                                        try:
+                                            await app[TMUX_KEY].submit_terminal_input(
+                                                bridge.client_pid, session.id, encoded, terminator,
+                                            )
+                                        except (TmuxError, ValueError) as error:
+                                            LOGGER.debug(
+                                                "Staged input failed for client %s: %s",
+                                                bridge.client_pid, error,
+                                            )
+                                        else:
+                                            accepted = True
                         if not websocket.closed:
                             try:
                                 await websocket.send_str(

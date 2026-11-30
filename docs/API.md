@@ -1289,9 +1289,14 @@ Connect to:
 
 `identity` is the current identity string supplied by the session snapshot.
 The server first sends a JSON `ready` message. Binary WebSocket frames carry
-PTY output and client binary/text frames carry terminal input. JSON control
-messages support `{type:"resize",cols,rows}`, acknowledged staged writes via
-`{type:"input",id,data}`, and `{type:"history",action}` navigation. Consumers
+PTY output and client binary frames carry raw terminal input. JSON control
+messages support `{type:"resize",cols,rows}`, acknowledged raw writes via
+`{type:"input",id,data}`, and `{type:"history",action}` navigation. For staged
+input, `{type:"submit",id,data,terminator}` takes draft text and a
+terminator of `"none"`, `"enter"`, or `"tab"`. The server leaves tmux copy mode,
+pastes with the pane's bracketed-paste setting, and sends the requested key.
+`inputAck` confirms the bytes were queued in the pane. `inputNack` or a missing
+acknowledgment leaves the browser draft available. Consumers
 should follow the behavior of the web client in `src/api.ts` and
 `src/components/LiveTerminal.tsx`. A terminal WebSocket is a live tmux
 attachment: arbitrary input can execute commands.

@@ -34,7 +34,5 @@ If capture fails, nothing is submitted and the draft stays available. If termina
 delivery is unconfirmed, the image and draft remain and Muxdeck does not retry
 automatically. Check the live terminal before retrying an uncertain submission.
 
-The feature is frontend-only and uses the existing authenticated terminal input
-protocol. Rebuild the staged frontend and install its validated assets; no backend,
-state-schema change, service restart or tmux change is needed. An older frontend
-continues using the existing input protocol and UX.
+The held image is browser-local. Staged input uses the same authenticated
+[terminal WebSocket](API.md#terminal-websocket) as the regular composer.
