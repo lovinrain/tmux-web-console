@@ -31,6 +31,7 @@ _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 # account endpoints, HTML previews, and terminal websockets remain out of scope.
 _EXACT_ROUTES: dict[str, frozenset[str]] = {
     "/api/health": _READ,
+    "/api/session-control/diagnostics": _READ,
     "/api/capabilities": _READ,
     "/api/work-links/config": _READ | {"PATCH"},
     "/api/work-links/context": _READ,

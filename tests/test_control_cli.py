@@ -281,6 +281,29 @@ def test_http_failure_is_not_retried_or_body_disclosed(http_server, capsys):
     assert len(http_server.requests) == 1
 
 
+def test_busy_session_mutation_is_reported_without_repeating_the_request(http_server):
+    http_server.replies.append((503, {"error": "private body"}, {"X-Muxdeck-Session-Control": "busy"}))
+    client = cli.ControlClient(http_server.url, http_server.token)
+    with pytest.raises(cli.ControlError, match="session control is busy waiting for the mutation lock"):
+        client.request("POST", "/api/sessions/worker/input", {"text": "hello"})
+    assert len(http_server.requests) == 1
+
+
+@pytest.mark.parametrize(("health_status", "health", "message"), [
+    (200, {"ok": True}, "session control is not answering while health is OK"),
+    (503, {"ok": False, "tmuxOk": True, "code": "session_control_busy"},
+     "session control is not answering while tmux is healthy"),
+])
+def test_session_gateway_timeout_probes_health_and_never_resends(http_server, health_status, health, message):
+    http_server.replies.extend([(504, b"", {}), (health_status, health, {})])
+    client = cli.ControlClient(http_server.url, http_server.token)
+    with pytest.raises(cli.ControlError, match=f"{message}.*delivery may be uncertain"):
+        client.request("POST", "/api/sessions/worker/input", {"text": "hello"})
+    assert [(method, path) for method, path, _, _ in http_server.requests] == [
+        ("POST", "/mux/api/sessions/worker/input"), ("GET", "/mux/api/health"),
+    ]
+
+
 @pytest.mark.parametrize("url", ["http://example.com/mux", "https://user:pass@example.com/mux",
     "file:///tmp/foo", "https://example.com/mux?secret=foo", "https://example.com/#frag",
     "http://127.0.0.1/mux/../evil", "http://127.0.0.1/mux/%2e%2e/evil",

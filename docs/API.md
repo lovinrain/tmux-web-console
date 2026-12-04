@@ -176,8 +176,17 @@ array with `PATCH /api/workspaces/{workspaceId}`.
 | Method and route | Purpose |
 | --- | --- |
 | `GET /api/capabilities` | Machine-readable API version, base path, auth mode, resource families, enums, and limits. |
-| `GET /api/health` | tmux connectivity check; returns `ok` and the live session count. |
+| `GET /api/health` | Checks tmux connectivity and the session mutation lock. Returns HTTP 503 with `tmuxOk: true` and `code: "session_control_busy"` when tmux answers but a mutation has held the lock for at least five seconds. |
+| `GET /api/session-control/diagnostics` | Read-only diagnostic snapshot for browser or control-token callers. Includes the lock holder, acquisition time in Unix seconds, waiters, and asyncio task stacks. |
 | `GET /api/host-metrics?range=15m` | On-demand CPU, per-core, memory, PSI, swap, disk, and network snapshot. `range` is `15m`, `1h`, or `24h`. `latest.network` includes interface names, receive/transmit bytes per second, and the measured interval; unavailable counters or unmeasured rates are nullable. History includes receive/transmit rates. |
+
+Requests that need the session mutation lock return HTTP 503 with
+`code: "session_control_busy"` if acquisition takes more than three seconds.
+`Retry-After: 5` is a minimum delay for read probes. Inspect the result of a
+failed write before repeating it. Session inventory sampling and identity-fenced
+pane capture run independently of the mutation lock. A raced inventory sample
+can replay the last complete inventory while a rename and its metadata migration
+are in progress.
 
 Example:
 

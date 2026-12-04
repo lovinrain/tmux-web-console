@@ -11,7 +11,7 @@ import secrets
 import shlex
 import stat
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TypedDict
@@ -555,28 +555,45 @@ class TmuxClient:
     async def _run_command(
         self, command: Sequence[str], *, input_data: bytes | None = None,
     ) -> str:
+        loop = asyncio.get_running_loop()
         try:
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                stdin=asyncio.subprocess.PIPE if input_data is not None else None,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-        except OSError as error:
-            raise TmuxError(f"Unable to start tmux: {error}") from error
-
-        try:
-            communication = process.communicate(input_data) if input_data is not None else process.communicate()
-            stdout, stderr = await asyncio.wait_for(communication, self.timeout)
+            async with asyncio.timeout(self.timeout):
+                transport, protocol = await loop.subprocess_exec(
+                    lambda: asyncio.subprocess.SubprocessStreamProtocol(64 * 1024, loop),
+                    *command,
+                    stdin=asyncio.subprocess.PIPE if input_data is not None else None,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                try:
+                    process = asyncio.subprocess.Process(transport, protocol, loop)
+                    stdout, stderr = await process.communicate(input_data)
+                finally:
+                    # A cancelled communicate() can leave pipes open or paused.
+                    # Close them and the short-lived client. Waiting on the
+                    # process again can depend on pipe EOF even after it exits.
+                    transport.close()
         except TimeoutError as error:
-            process.kill()
-            await process.wait()
             raise TmuxError("tmux command timed out") from error
+        except OSError as error:
+            raise TmuxError(f"Unable to run tmux: {error}") from error
 
         if process.returncode != 0:
             message = stderr.decode("utf-8", "replace").strip() or "tmux command failed"
             raise TmuxError(message, process.returncode)
         return stdout.decode("utf-8", "replace")
+
+    @contextlib.asynccontextmanager
+    async def _command_lock(self, lock: asyncio.Lock) -> AsyncIterator[None]:
+        try:
+            async with asyncio.timeout(self.timeout):
+                await lock.acquire()
+        except TimeoutError as error:
+            raise TmuxError("timed out waiting for another tmux operation") from error
+        try:
+            yield
+        finally:
+            lock.release()
 
     async def list_sessions(self) -> list[Session]:
         try:
@@ -614,7 +631,7 @@ class TmuxClient:
             if start_directory is not None
             else None
         )
-        async with self._session_creation_lock:
+        async with self._command_lock(self._session_creation_lock):
             attempts = 0
             while True:
                 attempts += 1
@@ -643,7 +660,7 @@ class TmuxClient:
         if not re.fullmatch(r"(?:workspace:[A-Za-z0-9_-]{1,80}|temporary:[a-f0-9-]{36}|session:\$[0-9]+:[0-9]+:[0-9]+:[0-9]+)", workspace_key):
             raise ValueError("invalid utility terminal workspace key")
         marker = hashlib.sha256(workspace_key.encode()).hexdigest()
-        async with self._session_creation_lock:
+        async with self._command_lock(self._session_creation_lock):
             sessions = await self.list_sessions()
             source = next((session for session in sessions if session.name == source_name), None)
             if workspace_key.startswith("session:"):
@@ -694,7 +711,7 @@ class TmuxClient:
             raise ValueError("only temporary workspace terminals can be released or transferred")
         if destination is not None and not re.fullmatch(r"workspace:[A-Za-z0-9_-]{1,80}", destination):
             raise ValueError("destination must be a saved workspace")
-        async with self._session_creation_lock:
+        async with self._command_lock(self._session_creation_lock):
             owned = await self._owned_utility_sessions()
             if destination is not None and any(owner == destination for _, owner in owned) and any(owner == key for _, owner in owned):
                 raise TmuxError("destination already has a utility shell; temporary shell was kept")
@@ -723,7 +740,7 @@ class TmuxClient:
 
     async def cleanup_utility_sessions(self, workspace_ids: set[str]) -> None:
         # Only explicitly owned utility shells are eligible; never infer ownership by name.
-        async with self._session_creation_lock:
+        async with self._command_lock(self._session_creation_lock):
             owned = await self._owned_utility_sessions()
             if not owned:
                 return
@@ -753,7 +770,7 @@ class TmuxClient:
         if theme is not None and theme not in {"dark", "light"}:
             raise ValueError("theme must be dark or light")
 
-        async with self._session_creation_lock:
+        async with self._command_lock(self._session_creation_lock):
             sessions = await self.list_sessions()
             source = next(
                 (session for session in sessions if session.name == source_name),
@@ -798,7 +815,7 @@ class TmuxClient:
 
     async def create_shell_session(self, name: str, directory: str, theme: str | None = None) -> CreatedSession:
         directory = validate_tmux_start_directory(directory)
-        async with self._session_creation_lock:
+        async with self._command_lock(self._session_creation_lock):
             return await self._create_session(name, theme, start_directory=directory, shell_only=True)
 
     async def _create_session(
@@ -931,7 +948,7 @@ class TmuxClient:
         if self._new_session_environment_supported is not None:
             return self._new_session_environment_supported
 
-        async with self._capability_probe_lock:
+        async with self._command_lock(self._capability_probe_lock):
             if self._new_session_environment_supported is not None:
                 return self._new_session_environment_supported
             try:
@@ -1105,7 +1122,7 @@ class TmuxClient:
         if not isinstance(action, str) or action not in TERMINAL_HISTORY_ACTIONS:
             raise ValueError("invalid terminal history action")
 
-        async with self._history_dispatch_lock:
+        async with self._command_lock(self._history_dispatch_lock):
             return await self._navigate_history(client_pid, session_id, action)
 
     async def _navigate_history(
@@ -1151,7 +1168,7 @@ class TmuxClient:
             "#{!=:#{@muxdeck_input_owner},stdio}}}"
         )
         condition = f"#{{&&:{COPY_MODE_OR_LIVE},{accepts_input}}}"
-        async with self._history_dispatch_lock:
+        async with self._command_lock(self._history_dispatch_lock):
             try:
                 # Load the draft via stdin and let tmux bracket it according
                 # to the receiving pane. The requested key follows the paste.
@@ -1267,7 +1284,7 @@ class TmuxClient:
         if capture_buffer is not None:
             commands += f"capture-pane -b {capture_buffer} ; "
         commands += wheel_commands
-        async with self._history_dispatch_lock:
+        async with self._command_lock(self._history_dispatch_lock):
             try:
                 if codex_view_buffer is not None:
                     inspected_pane = await self._dispatch_client_command(
@@ -1787,7 +1804,7 @@ class TmuxClient:
         )
         lock_key = (f"{session_id}:{session_created}:{server_started}:{server_pid}", pane_id, pane_pid)
         lock = self._pane_input_locks.setdefault(lock_key, asyncio.Lock())
-        async with lock:
+        async with self._command_lock(lock):
             found, pane, condition = await self._resolve_programmatic_pane(session, **identity)
             if pane.dead:
                 raise TmuxPaneInputUnavailableError("terminal pane is dead")

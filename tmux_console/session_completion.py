@@ -8,6 +8,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 
+from .session_control import session_verification
 from .session_registry import SessionRegistryUnavailable
 from .status import AgentState, AgentStateDetector
 from .tmux import Session, TmuxClient, TmuxError
@@ -40,16 +41,17 @@ class SessionCompletionMonitor:
         # Every pane must have finished, including panes outside the active window.
         panes = [replace(session, name=pane.id, panes=[pane])
                  for pane in session.panes if not pane.dead]
-        states = await self._detector.detect_sessions(self._tmux, panes)
-        for item in panes:
-            if states[item.name].name == "waiting_human":
-                try:
-                    screen = await self._tmux.capture_visible(item.name)
-                except TmuxError:
-                    states[item.name] = AgentState("unknown", "Completion prompt could not be verified")
-                else:
-                    if DECISION_PROMPT.search("\n".join(screen.splitlines()[-12:])):
-                        states[item.name] = AgentState("unknown", "Agent is waiting for a decision")
+        async with session_verification():
+            states = await self._detector.detect_sessions(self._tmux, panes)
+            for item in panes:
+                if states[item.name].name == "waiting_human":
+                    try:
+                        screen = await self._tmux.capture_visible(item.name)
+                    except TmuxError:
+                        states[item.name] = AgentState("unknown", "Completion prompt could not be verified")
+                    else:
+                        if DECISION_PROMPT.search("\n".join(screen.splitlines()[-12:])):
+                            states[item.name] = AgentState("unknown", "Agent is waiting for a decision")
         return states
 
     async def set_enabled(self, session: Session, enabled: bool) -> None:

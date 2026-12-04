@@ -124,9 +124,8 @@ def register_note_capture_routes(
     preview_lock = asyncio.Semaphore(2)
 
     async def refresh(*, force: bool = False) -> None:
-        async with session_lock:
-            live = await tmux.list_sessions()
-            await asyncio.to_thread(service.maintain, live, force=force)
+        live = await tmux.list_sessions()
+        await asyncio.to_thread(service.maintain, live, force=force)
 
     async def payload(request: web.Request) -> dict[str, Any]:
         value = await request.json()
@@ -190,11 +189,13 @@ def register_note_capture_routes(
             target_identity = ""
             if value["scope"] == "session":
                 target_identity = (await tmux.get_session(value["target"])).identity
-            capture = await asyncio.to_thread(
-                store.create, identifier=value["id"], scope=value["scope"], target=value["target"],
-                page_id=value["pageId"], source=source, target_identity=target_identity,
-                text=value.get("text", ""), image=image,
-            )
+        # Storage uses the validated source/target identities. Maintenance
+        # reconciles names and page removals, including during image writes.
+        capture = await asyncio.to_thread(
+            store.create, identifier=value["id"], scope=value["scope"], target=value["target"],
+            page_id=value["pageId"], source=source, target_identity=target_identity,
+            text=value.get("text", ""), image=image,
+        )
         return web.json_response({"capture": capture}, status=201)
 
     @_errors

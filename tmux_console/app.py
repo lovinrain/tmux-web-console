@@ -21,7 +21,7 @@ from aiohttp import WSMsgType, web
 
 from muxpilot.fencing import receiver_middleware
 
-from .agent_reference import AgentReferenceDetector
+from .agent_reference import AgentReference, AgentReferenceDetector
 from .agent_reference_recovery import AgentReferenceRecovery
 from .agent_sources import EXTENDED_TRANSCRIPT_AGENTS
 from .agent_transcripts import AgentTranscriptReader, TranscriptChangedError
@@ -160,6 +160,16 @@ from .scrollback import (
     session_identity,
 )
 from .session_completion import SessionCompletionMonitor
+from .session_control import (
+    SESSION_CONTROL_BUSY,
+    SESSION_CONTROL_STATUS_HEADER,
+    SessionControlBusy,
+    SessionMutationLock,
+    session_control_middleware,
+    session_verification,
+    stop_slow_request_timer,
+    task_stack,
+)
 from .session_registry import (
     RecoveryRecord,
     RecoveryRecordNotFoundError,
@@ -176,7 +186,7 @@ from .snippets import (
     SnippetStore,
     SnippetStoreUnavailable,
 )
-from .status import AgentStateDetector, classify_agent_type
+from .status import AgentState, AgentStateDetector, classify_agent_type
 from .submitted_messages import (
     SubmittedMessageStore,
     SubmittedMessageStoreUnavailable,
@@ -278,7 +288,7 @@ FILE_ARCHIVE_SEMAPHORE_KEY = web.AppKey(
 )
 AUTH_DEVICE_REQUEST_KEY = web.RequestKey("muxdeck_auth_device", RememberedDevice)
 AUTH_COOKIE_VALUE_REQUEST_KEY = web.RequestKey("muxdeck_auth_cookie_value", str)
-SESSION_RENAME_LOCK_KEY = web.AppKey("session_rename_lock", asyncio.Lock)
+SESSION_RENAME_LOCK_KEY = web.AppKey("session_rename_lock", SessionMutationLock)
 FILE_BROWSER_ROOT_KEY = web.AppKey("file_browser_root", Path)
 HTML_PREVIEW_GRANTS_KEY = web.AppKey("html_preview_grants", HtmlPreviewGrantStore)
 HTML_PREVIEW_GRANT_REQUEST_KEY = web.RequestKey("html_preview_grant", HtmlPreviewGrant)
@@ -301,6 +311,8 @@ SESSION_STREAM_SAMPLE_SECONDS = 1.0
 SESSION_STREAM_HEARTBEAT_SECONDS = 15.0
 CALLBACK_STREAM_HEARTBEAT_SECONDS = 15.0
 WORKSPACE_STREAM_HEARTBEAT_SECONDS = 15.0
+SESSION_INVENTORY_TIMEOUT_SECONDS = 8.0
+SERVER_SHUTDOWN_TIMEOUT_SECONDS = 3.0
 SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 DEFAULT_ORIGIN_PORTS = {"http": 80, "https": 443}
 AUTH_COOKIE_NAME = "muxdeck_device"
@@ -376,7 +388,7 @@ class SessionSnapshotBuilder:
         agent_states: AgentStateDetector,
         clock: Callable[[], float] = time.time,
         messages: SessionMessageStore | None = None,
-        mutation_lock: asyncio.Lock | None = None,
+        mutation_lock: SessionMutationLock | None = None,
         workspaces: WorkspaceStore | None = None,
         registry: SessionRegistry | None = None,
         agent_references: AgentReferenceDetector | None = None,
@@ -399,38 +411,21 @@ class SessionSnapshotBuilder:
         self._inventory_epoch = secrets.token_hex(16)
         self._inventory_revision = 0
         self._last_inventory: str | None = None
+        self._published: dict[str, Any] | None = None
 
     async def build(self, *, recover_references: bool = False) -> dict[str, Any]:
-        async with self._lock:
-            if self._mutation_lock is not None:
-                async with self._mutation_lock:
-                    payload = await self._build_unlocked(recover_references=recover_references)
-            else:
-                payload = await self._build_unlocked(recover_references=recover_references)
-            # HTTP and SSE share this builder. Version content changes only, so
-            # cached stream replays can be ordered without emitting idle events.
-            serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-            if serialized != self._last_inventory:
-                self._inventory_revision += 1
-                self._last_inventory = serialized
-            return {
-                **payload,
-                "inventoryVersion": {
-                    "epoch": self._inventory_epoch,
-                    "revision": self._inventory_revision,
-                },
-            }
+        try:
+            async with asyncio.timeout(SESSION_INVENTORY_TIMEOUT_SECONDS):
+                async with self._lock:
+                    return await self._sample(recover_references=recover_references)
+        except TimeoutError as error:
+            raise TmuxError("session inventory timed out") from error
 
-    async def _build_unlocked(self, *, recover_references: bool = False) -> dict[str, list[dict[str, Any]]]:
+    async def _sample(self, *, recover_references: bool) -> dict[str, Any]:
+        lock = self._mutation_lock
+        revision = lock.revision if lock is not None else 0
         items = await self._tmux.list_sessions()
         states = await self._agent_states.detect_sessions(self._tmux, items)
-        observed_at = int(self._clock())
-        attention = (
-            self._registry.observe_ready_attention(
-                items, {name: state.name for name, state in states.items()},
-            )
-            if self._registry is not None else {}
-        )
         references = (
             await self._agent_references.detect_sessions(items)
             if self._agent_references is not None
@@ -438,18 +433,55 @@ class SessionSnapshotBuilder:
         )
         recovered = (await self._agent_recovery.recover_sessions(items)
                      if recover_references and self._agent_recovery is not None else {})
+        reconcile = lock is None or lock.unchanged(revision)
+        # A rename may have reached tmux while its name-keyed metadata is still
+        # being migrated. Skip reconciliation of a raced sample and replay the
+        # last complete inventory, if there has been one since startup.
+        if not reconcile:
+            if recover_references:
+                raise TmuxError("session inventory changed during history refresh")
+            if self._published is not None:
+                return self._published
+        payload = self._assemble(items, states, references, recovered, reconcile=reconcile)
+        serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        if serialized != self._last_inventory:
+            self._inventory_revision += 1
+            self._last_inventory = serialized
+        result = {
+            **payload,
+            "inventoryVersion": {
+                "epoch": self._inventory_epoch,
+                "revision": self._inventory_revision,
+            },
+        }
+        if reconcile:
+            self._published = result
+        return result
+
+    def _assemble(
+        self, items: list[Session], states: dict[str, AgentState],
+        references: dict[str, AgentReference], recovered: dict[str, list[AgentReference]],
+        *, reconcile: bool,
+    ) -> dict[str, list[dict[str, Any]]]:
+        # No awaits between checking the mutation revision and updating history.
+        registry = self._registry if reconcile else None
+        observed_at = int(self._clock())
+        attention = (
+            registry.observe_ready_attention(items, {name: state.name for name, state in states.items()})
+            if registry is not None else {}
+        )
         recoverable_sessions = (
-            self._registry.reconcile(items, references, observed_at=observed_at, recovered_references=recovered)
-            if self._registry is not None
+            registry.reconcile(items, references, observed_at=observed_at, recovered_references=recovered)
+            if registry is not None
             else []
         )
-        if self._registry is not None and self._workspaces is not None:
+        if registry is not None and self._workspaces is not None:
             try:
-                self._registry.sync_history_workspaces(self._workspaces.list_workspaces())
+                registry.sync_history_workspaces(self._workspaces.list_workspaces())
             except WorkspaceStoreUnavailable:
                 pass
-        if self._registry is not None:
-            self._registry.record_history_titles({item.name: self._titles.get_title(item.name) for item in items})
+        if registry is not None:
+            registry.record_history_titles({item.name: self._titles.get_title(item.name) for item in items})
         next_state_history: dict[str, tuple[str, str, int]] = {}
         payload: list[dict[str, Any]] = []
         work_link_snapshot = None
@@ -1248,7 +1280,7 @@ def create_app(
 ) -> web.Application:
     app = web.Application(
         client_max_size=MAX_INPUT_BYTES,
-        middlewares=[request_security_middleware, authentication_middleware],
+        middlewares=[session_control_middleware, request_security_middleware, authentication_middleware],
     )
     if trusted_origins is None:
         configured_origins: Iterable[str] = os.environ.get(
@@ -1349,16 +1381,17 @@ def create_app(
     app[CLIPBOARD_KEY] = clipboard or ClipboardUploader()
     app[AGENT_RECOVERY_KEY] = AgentReferenceRecovery(app[TMUX_KEY], app[AGENT_TRANSCRIPTS_KEY])
     app[TRANSCRIPT_READ_LIMIT_KEY] = asyncio.Semaphore(3)
-    app[SESSION_RENAME_LOCK_KEY] = asyncio.Lock()
+    app[SESSION_RENAME_LOCK_KEY] = SessionMutationLock()
 
     async def terminate_observed_session(
         target: Session, *, preserve_recovery: bool = False,
         observed_sessions: list[Session] | None = None,
     ) -> None:
         """Shared termination path; callers hold the native-session mutation lock."""
-        references = await app[AGENT_REFERENCES_KEY].detect_sessions([target])
         registry = app[SESSION_REGISTRY_KEY]
-        recovered = await app[AGENT_RECOVERY_KEY].recover_sessions([target], prune_cache=False) if preserve_recovery else None
+        async with session_verification():
+            references = await app[AGENT_REFERENCES_KEY].detect_sessions([target])
+            recovered = await app[AGENT_RECOVERY_KEY].recover_sessions([target], prune_cache=False) if preserve_recovery else None
         if observed_sessions is not None:
             registry.reconcile(observed_sessions, references, recovered_references=recovered)
         history_id = registry.observe_history(target, references.get(target.name), recovered_references=recovered)
@@ -1531,14 +1564,15 @@ def create_app(
     async def close_work_links(application: web.Application) -> None:
         application[WORK_LINKS_KEY].close()
 
-    app.on_cleanup.append(close_session_stream_broker)
-    app.on_cleanup.append(close_callback_stream_broker)
-    app.on_cleanup.append(close_workspace_stream_broker)
+    app.on_shutdown.extend((
+        close_session_stream_broker, close_callback_stream_broker, close_workspace_stream_broker,
+    ))
     app.on_cleanup.append(close_callback_messages)
     app.on_cleanup.append(close_session_registry)
     app.on_cleanup.append(close_launch_requests)
     app.on_cleanup.append(close_work_links)
     app.on_response_prepare.append(add_browser_security_headers)
+    app.on_response_prepare.append(stop_slow_request_timer)
 
     async def utility_lifecycle(application: web.Application) -> AsyncIterator[None]:
         async def monitor() -> None:
@@ -1548,13 +1582,17 @@ def create_app(
                     async with application[SESSION_RENAME_LOCK_KEY]:
                         workspace_ids = {item["id"] for item in application[WORKSPACES_KEY].list_workspaces()}
                         await application[TMUX_KEY].cleanup_utility_sessions(workspace_ids)
+                except SessionControlBusy:
+                    continue
                 except (TmuxError, WorkspaceStoreUnavailable):
                     LOGGER.exception("Unable to check utility shell owners; keeping shells running")
-        task = asyncio.create_task(monitor())
-        yield
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        task = asyncio.create_task(monitor(), name="muxdeck-utility-monitor")
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
     app.cleanup_ctx.append(utility_lifecycle)
 
@@ -1570,23 +1608,27 @@ def create_app(
                 native_references: list[dict[str, Any]] = []
                 try:
                     # Keep recording even when no browser has a session stream
-                    # open. Observe a successful inventory without sending input.
-                    async with application[SESSION_RENAME_LOCK_KEY]:
+                    # open. Perform potentially slow discovery outside the
+                    # mutation lock and discard observations raced by a writer.
+                    lock = application[SESSION_RENAME_LOCK_KEY]
+                    revision = lock.revision
+                    async with asyncio.timeout(SESSION_INVENTORY_TIMEOUT_SECONDS):
                         live = await application[TMUX_KEY].list_sessions()
                         references = await application[AGENT_REFERENCES_KEY].detect_sessions(live)
                         other_panes = [pane for session in live for pane in session.panes
                                        if pane != session.active_pane]
                         other_references = await application[AGENT_REFERENCES_KEY].detect_panes(other_panes)
                         recovered = await application[AGENT_RECOVERY_KEY].recover_sessions(live)
-                        observed = [
-                            *references.values(), *other_references.values(),
-                            *(reference for matches in recovered.values() for reference in matches),
-                        ]
-                        native_references = [
-                            {"agentType": reference.agent_type, "agentSessionId": reference.session_id}
-                            for reference in observed
-                            if reference.agent_type in EXTENDED_TRANSCRIPT_AGENTS and reference.session_id
-                        ]
+                    observed = [
+                        *references.values(), *other_references.values(),
+                        *(reference for matches in recovered.values() for reference in matches),
+                    ]
+                    native_references = [
+                        {"agentType": reference.agent_type, "agentSessionId": reference.session_id}
+                        for reference in observed
+                        if reference.agent_type in EXTENDED_TRANSCRIPT_AGENTS and reference.session_id
+                    ]
+                    if lock.unchanged(revision):
                         for session in live:
                             application[SESSION_REGISTRY_KEY].observe_history(
                                 session, references.get(session.name),
@@ -1594,8 +1636,13 @@ def create_app(
                                                  if pane.id in other_references],
                                 recovered_references=recovered,
                             )
-                        await application[SESSION_COMPLETION_KEY].check(live)
-                except (TmuxError, SessionRegistryUnavailable, WorkspaceStoreUnavailable):
+                        if any(session.end_when_finished for session in live):
+                            async with lock:
+                                if lock.revision == revision + 1:
+                                    await application[SESSION_COMPLETION_KEY].check(live)
+                except SessionControlBusy:
+                    pass
+                except (TimeoutError, TmuxError, SessionRegistryUnavailable, WorkspaceStoreUnavailable):
                     LOGGER.warning("Unable to maintain session history and completion actions")
                 if live is not None:
                     try:
@@ -1617,7 +1664,7 @@ def create_app(
                 except (SessionRegistryUnavailable, SubmittedMessageStoreUnavailable):
                     LOGGER.warning("Unable to archive submitted messages")
 
-        task = asyncio.create_task(monitor())
+        task = asyncio.create_task(monitor(), name="muxdeck-history-monitor")
         try:
             yield
         finally:
@@ -1921,9 +1968,23 @@ def create_app(
     async def health(_: web.Request) -> web.Response:
         try:
             sessions = await app[TMUX_KEY].list_sessions()
-            return web.json_response({"ok": True, "sessions": len(sessions)})
         except TmuxError as error:
             return web.json_response({"ok": False, "error": str(error)}, status=503)
+        if app[SESSION_RENAME_LOCK_KEY].overdue:
+            return web.json_response({
+                "ok": False, "tmuxOk": True, "sessions": len(sessions),
+                "code": SESSION_CONTROL_BUSY, "error": "session mutation lock has been held too long",
+            }, status=503, headers={SESSION_CONTROL_STATUS_HEADER: "busy"})
+        return web.json_response({"ok": True, "sessions": len(sessions)})
+
+    async def session_control_diagnostics(_: web.Request) -> web.Response:
+        return web.json_response({
+            "mutationLock": app[SESSION_RENAME_LOCK_KEY].diagnostics(),
+            "tasks": [
+                {"name": task.get_name(), "stack": task_stack(task)}
+                for task in sorted(asyncio.all_tasks(), key=lambda task: task.get_name())
+            ],
+        }, headers={"Cache-Control": "no-store"})
 
     async def api_capabilities(_: web.Request) -> web.Response:
         try:
@@ -2271,8 +2332,7 @@ def create_app(
             lines = int(raw_lines)
             if not 1 <= lines <= MAX_PANE_CAPTURE_LINES:
                 raise ValueError(f"lines must be between 1 and {MAX_PANE_CAPTURE_LINES}")
-            async with app[SESSION_RENAME_LOCK_KEY]:
-                result = await app[TMUX_KEY].capture_pane(session_name, lines=lines, **identity)
+            result = await app[TMUX_KEY].capture_pane(session_name, lines=lines, **identity)
         except (TypeError, ValueError) as error:
             return json_error(str(error), 400)
         except TmuxSessionNotFoundError as error:
@@ -2299,7 +2359,7 @@ def create_app(
                     not (char.isascii() and (char.isalnum() or char in "_-")) for char in value
                 )):
                     raise ValueError(f"invalid {field}")
-            async with app[SESSION_RENAME_LOCK_KEY]:
+            async with app[SESSION_RENAME_LOCK_KEY], session_verification():
                 result = await resolve_worker_terminal(
                     app[TMUX_KEY], app[SESSION_REGISTRY_KEY], app[SCROLLBACK_RECORDER_KEY],
                     app[SCROLLBACK_KEY], identity, history_id=request.query.get("historyId"),
@@ -2573,7 +2633,8 @@ def create_app(
                 target = await app[TMUX_KEY].get_session(validate_tmux_session_name(payload["session"]))
                 if target.id != payload["sessionId"]:
                     return json_error("session identity changed", 409)
-                references = await app[AGENT_REFERENCES_KEY].detect_sessions([target])
+                async with session_verification():
+                    references = await app[AGENT_REFERENCES_KEY].detect_sessions([target])
                 history_id = app[SESSION_REGISTRY_KEY].observe_history(target, references.get(target.name))
                 app[SESSION_REGISTRY_KEY].record_history_titles({target.name: app[TITLES_KEY].get_title(target.name)})
                 app[SESSION_REGISTRY_KEY].sync_history_workspaces(app[WORKSPACES_KEY].list_workspaces())
@@ -2663,7 +2724,8 @@ def create_app(
             async with app[SESSION_RENAME_LOCK_KEY]:
                 record = app[SESSION_REGISTRY_KEY].get_history(request.match_info["history_id"])
                 live = await app[TMUX_KEY].list_sessions()
-                references = await app[AGENT_REFERENCES_KEY].detect_sessions(live)
+                async with session_verification():
+                    references = await app[AGENT_REFERENCES_KEY].detect_sessions(live)
                 app[SESSION_REGISTRY_KEY].reconcile(live, references)
                 app[SESSION_REGISTRY_KEY].sync_history_workspaces(app[WORKSPACES_KEY].list_workspaces())
                 original = next((s for s in live if (s.id, s.created, s.server_started, s.server_pid) == (
@@ -6159,8 +6221,9 @@ def create_app(
                         f"{session.id}:{session.created}:{session.server_started}:{session.server_pid}"
                     ):
                         return json_error("session identity changed", 409)
-                    references = await app[AGENT_REFERENCES_KEY].detect_sessions([session])
-                    recovered = await app[AGENT_RECOVERY_KEY].recover_sessions([session], prune_cache=False)
+                    async with session_verification():
+                        references = await app[AGENT_REFERENCES_KEY].detect_sessions([session])
+                        recovered = await app[AGENT_RECOVERY_KEY].recover_sessions([session], prune_cache=False)
                     history_id = app[SESSION_REGISTRY_KEY].observe_history(
                         session, references.get(session.name), recovered_references=recovered,
                     )
@@ -6208,10 +6271,11 @@ def create_app(
                         return json_error("session identity changed", 409)
                     # Resolve the requested pane, even when another pane is active.
                     # Bypass the status cache to follow in-app resume immediately.
-                    reference = await app[AGENT_REFERENCES_KEY].detect_pane(pane, refresh=True)
-                    recovered = await app[AGENT_RECOVERY_KEY].recover_sessions([session], prune_cache=False)
-                    active_reference = (reference if pane == session.active_pane
-                                        else await app[AGENT_REFERENCES_KEY].detect_pane(session.active_pane))
+                    async with session_verification():
+                        reference = await app[AGENT_REFERENCES_KEY].detect_pane(pane, refresh=True)
+                        recovered = await app[AGENT_RECOVERY_KEY].recover_sessions([session], prune_cache=False)
+                        active_reference = (reference if pane == session.active_pane
+                                            else await app[AGENT_REFERENCES_KEY].detect_pane(session.active_pane))
                     live_identity = (identity, pane.id, pane.process_pid)
                     agents = [{"agentType": reference.agent_type, "agentSessionId": reference.session_id}]
                     recorded_history_id = app[SESSION_REGISTRY_KEY].observe_history(
@@ -6694,6 +6758,7 @@ def create_app(
     session_segment = "{session:[^/]+}"
 
     app.router.add_get(f"{prefix}/api/health", health)
+    app.router.add_get(f"{prefix}/api/session-control/diagnostics", session_control_diagnostics)
     app.router.add_post(f"{prefix}/api/workspace-views/snapshot", workspace_view_snapshot)
     app.router.add_post(f"{prefix}/api/workspace-views/{{view_id}}/evict", evict_workspace_view)
     app.router.add_post(f"{prefix}/api/workspace-views/{{view_id}}/resume", resume_workspace_view)
@@ -7041,7 +7106,10 @@ def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     host = os.environ.get("MUXDECK_HOST", "127.0.0.1")
     port = parse_int(os.environ.get("MUXDECK_PORT"), 7683)
-    web.run_app(create_app(), host=host, port=port, print=LOGGER.info)
+    web.run_app(
+        create_app(), host=host, port=port, print=LOGGER.info,
+        shutdown_timeout=SERVER_SHUTDOWN_TIMEOUT_SECONDS,
+    )
 
 
 if __name__ == "__main__":

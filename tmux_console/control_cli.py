@@ -11,11 +11,14 @@ import stat
 import sys
 import time
 import uuid
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from .session_control import SESSION_CONTROL_BUSY, SESSION_CONTROL_STATUS_HEADER
 
 IDENTITY_FIELDS = ("sessionId", "sessionCreated", "serverStarted", "serverPid")
 PANE_FIELDS = (*IDENTITY_FIELDS, "paneId", "panePid")
@@ -111,6 +114,29 @@ class ControlClient:
         self._token = token
         return token
 
+    def _session_outage(self, headers: dict[str, str]) -> str | None:
+        # Probe availability once after a transport failure. This read never
+        # repeats the original request, which may have changed a session.
+        request = Request(self.url + "/api/health", headers=headers)
+        try:
+            try:
+                response = self._opener.open(request, timeout=min(self.timeout, 1.0))
+            except HTTPError as error:
+                if error.code != 503:
+                    error.close()
+                    return None
+                response = error
+            with response:
+                result = json.loads(response.read(4096))
+        except (URLError, OSError, HTTPException, ValueError, RecursionError):
+            return None
+        if isinstance(result, dict):
+            if result.get("ok") is True:
+                return "session control is not answering while health is OK"
+            if result.get("tmuxOk") is True and result.get("code") == SESSION_CONTROL_BUSY:
+                return "session control is not answering while tmux is healthy"
+        return None
+
     def request(self, method: str, path: str,
                 payload: dict[str, Any] | None = None) -> dict[str, Any]:
         method = method.upper()
@@ -125,6 +151,7 @@ class ControlClient:
         _safe_path(parts.path, api=True)
         if any(ord(char) < 33 or ord(char) == 127 for char in path):
             raise ControlError("invalid API path")
+        session_request = parts.path.startswith(("/api/session", "/api/panes/", "/api/worker-terminal"))
         headers = {"Authorization": "Bearer " + self._load_token(), "Accept": "application/json"}
         data = None
         if payload is not None:
@@ -139,12 +166,25 @@ class ControlClient:
                     return {}
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as error:
+            busy = error.code == 503 and error.headers.get(SESSION_CONTROL_STATUS_HEADER) == "busy"
             error.close()
+            if busy:
+                if parts.path == "/api/health":
+                    raise ControlError("HTTP 503: session control is not answering while tmux is healthy") from error
+                raise ControlError("HTTP 503: session control is busy waiting for the mutation lock; no retry was attempted") from error
             if 300 <= error.code < 400:
                 raise ControlError(f"HTTP {error.code}: redirects are refused") from error
+            if error.code == 504 and session_request:
+                outage = self._session_outage(headers)
+                if outage is not None:
+                    raise ControlError(f"HTTP 504: {outage}; delivery may be uncertain; no retry was attempted") from error
             uncertainty = "; delivery may be uncertain; no retry was attempted" if error.code >= 500 else ""
             raise ControlError(f"HTTP {error.code}: control request failed{uncertainty}") from error
         except (URLError, OSError, TimeoutError) as error:
+            if session_request:
+                outage = self._session_outage(headers)
+                if outage is not None:
+                    raise ControlError(f"{outage}; delivery may be uncertain; no retry was attempted") from error
             raise ControlError("control request failed; delivery may be uncertain; no retry was attempted") from error
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ControlError("control response exceeds the size limit")

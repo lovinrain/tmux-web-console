@@ -21,6 +21,7 @@ from .agent_sources import normalize_agent_session_id
 from .agent_transcripts import AgentTranscriptReader
 from .metadata import SessionTitleStore
 from .scrollback import ScrollbackRecorder, ScrollbackStoreUnavailable
+from .session_control import session_verification
 from .session_registry import (
     RecoveryRecordNotFoundError,
     SessionRegistry,
@@ -176,8 +177,9 @@ def register_fold_recovery_routes(
                     if not current and (name not in previous or any(previous[name][field] != confirmed[name][field] for field in IDENTITY_FIELDS)):
                         raise TmuxSessionIdentityChangedError(f"Session {name} is no longer live; no sessions were closed")
                 targets = [by_name[name] for name in members if name in by_name]
-                detected = await references.detect_sessions(targets) if targets else {}
-                recovered = await reference_recovery.recover_sessions(targets, prune_cache=False) if targets else {}
+                async with session_verification():
+                    detected = await references.detect_sessions(targets) if targets else {}
+                    recovered = await reference_recovery.recover_sessions(targets, prune_cache=False) if targets else {}
                 registry.reconcile(live, detected, recovered_references=recovered)
                 snapshots: list[dict[str, Any]] = []
                 for name in members:
@@ -298,7 +300,8 @@ def register_fold_recovery_routes(
                     if executable is None:
                         raise TmuxSessionIdentityChangedError(f"{command[0]} is unavailable on this host; recover the shell only")
                     command[0] = executable
-                    source = await asyncio.to_thread(transcripts.read, [snapshot], limit=1, view="conversation")
+                    async with session_verification():
+                        source = await asyncio.to_thread(transcripts.read, [snapshot], limit=1, view="conversation")
                     if source["status"] != "available":
                         raise TmuxSessionIdentityChangedError(source.get("notice") or "The saved coding conversation is unavailable; recover the shell only")
                     reference = AgentReference(snapshot["agentType"], command[-1])

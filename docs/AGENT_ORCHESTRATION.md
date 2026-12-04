@@ -13,6 +13,31 @@ the same workspace. Muxdeck does not supply a task scheduler, dependency graph,
 agent mailbox, leader-election system, or agent permission sandbox. A controller
 such as Multica owns those decisions.
 
+## Session control outages
+
+A request refused by the mutation lock returns HTTP 503 with
+`code: "session_control_busy"` and `Retry-After: 5`. Pause scheduled sends
+and apply bounded exponential backoff with jitter to read probes. Once health
+recovers, inspect the target identity and current pane before making a new write
+decision. A timed-out input may already have reached tmux.
+
+Collect the following read-only evidence in a private directory and share the
+path and UTC incident time with the service owner.
+
+```bash
+umask 077
+MUXDECK_INCIDENT_DIR="$(mktemp -d)"
+muxdeckctl --timeout 4 api GET /api/health >"$MUXDECK_INCIDENT_DIR/health.json" 2>"$MUXDECK_INCIDENT_DIR/health.err"
+muxdeckctl --timeout 4 api GET /api/session-control/diagnostics >"$MUXDECK_INCIDENT_DIR/tasks.json"
+journalctl -u muxdeck.service --since '-15 minutes' >"$MUXDECK_INCIDENT_DIR/journal.txt"
+```
+
+The service logs the lock owner and stack after five seconds and logs requests
+still waiting for response headers after ten seconds. An open event stream or
+WebSocket stops counting toward the request threshold after its handshake.
+Only the service owner may authorize an outage restart. Continue through the
+identity-fenced Muxdeck tools when control recovers.
+
 ## The hierarchy and its meaning
 
 | Orchestrator concept | Muxdeck representation | Consequence |

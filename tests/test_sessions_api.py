@@ -14,6 +14,7 @@ from aiohttp import ClientResponse
 from aiohttp.test_utils import TestClient, TestServer
 
 from tmux_console import app as app_module
+from tmux_console import session_control
 from tmux_console.agent_reference import AgentReference
 from tmux_console.app import (
     CALLBACK_STREAM_BROKER_KEY,
@@ -2266,7 +2267,7 @@ async def test_session_metadata_writes_wait_for_rename_and_reject_stale_name(
 
 
 @pytest.mark.asyncio
-async def test_session_snapshot_waits_for_metadata_migration_during_rename(tmp_path):
+async def test_session_snapshot_replays_consistent_metadata_during_rename(tmp_path):
     tmux = OverlappingRenamingFakeTmux([make_session("A")])
     titles = SessionTitleStore(tmp_path / "titles.json")
     titles.set_tags("A", ["work", "urgent"])
@@ -2274,30 +2275,28 @@ async def test_session_snapshot_waits_for_metadata_migration_during_rename(tmp_p
         tmux=tmux,
         titles=titles,
         agent_states=FakeAgentStateDetector(
-            [{"B": AgentState("working", "renamed session is active")}]
+            [{name: AgentState("working", "session is active") for name in ("A", "B")}]
         ),
         base_path="",
     )
     client = TestClient(TestServer(application))
     rename_request: asyncio.Task[ClientResponse] | None = None
-    snapshot_request: asyncio.Task[ClientResponse] | None = None
-
     try:
         await client.start_server()
+        before = await (await client.get("/api/sessions")).json()
+        assert before["sessions"][0]["name"] == "A"
+        assert before["sessions"][0]["tags"] == ["work", "urgent"]
         rename_request = asyncio.create_task(
             client.put("/api/session-name", json={"session": "A", "name": "B"})
         )
         await asyncio.wait_for(tmux.first_tmux_mutated.wait(), timeout=1)
-
-        snapshot_request = asyncio.create_task(client.get("/api/sessions"))
-        await asyncio.sleep(0.01)
-        assert snapshot_request.done() is False
+        during = await asyncio.wait_for(client.get("/api/sessions"), 1)
+        assert during.status == 200
+        assert await during.json() == before
 
         tmux.release_first_rename.set()
-        rename_response, snapshot_response = await asyncio.gather(
-            rename_request, snapshot_request
-        )
-
+        rename_response = await rename_request
+        snapshot_response = await client.get("/api/sessions")
         assert rename_response.status == 200
         assert snapshot_response.status == 200
         snapshot = await snapshot_response.json()
@@ -2305,14 +2304,75 @@ async def test_session_snapshot_waits_for_metadata_migration_during_rename(tmp_p
         assert snapshot["sessions"][0]["tags"] == ["work", "urgent"]
     finally:
         tmux.release_first_rename.set()
-        pending_requests = [
-            request
-            for request in (rename_request, snapshot_request)
-            if request is not None and not request.done()
-        ]
-        if pending_requests:
-            await asyncio.gather(*pending_requests, return_exceptions=True)
+        if rename_request is not None:
+            await asyncio.gather(rename_request, return_exceptions=True)
         await client.close()
+
+
+async def test_stalled_input_fails_health_and_bounds_waiters_while_reads_continue(
+    tmp_path, monkeypatch, caplog,
+):
+    monkeypatch.setattr(session_control, "SESSION_LOCK_WAIT_SECONDS", 0.1)
+    monkeypatch.setattr(session_control, "SESSION_LOCK_WARN_SECONDS", 0.02)
+    monkeypatch.setattr(session_control, "SLOW_REQUEST_SECONDS", 0.03)
+    session = add_active_pane(make_session(), str(tmp_path), command="bash")
+    session.panes = [replace(session.panes[0], process_pid=SERVER_PID + 1)]
+    pane = session.active_pane
+    assert pane is not None
+    identity = {**termination_payload(), "paneId": pane.id, "panePid": pane.process_pid}
+    tmux = FakeTmux([[session]])
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def stalled_input(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return {"ok": True}
+
+    monkeypatch.setattr(tmux, "send_pane_input", stalled_input)
+    monkeypatch.setattr(tmux, "capture_pane", AsyncMock(return_value={"text": "visible"}))
+    application = create_app(tmux=tmux, base_path="")
+    lock = application[SESSION_RENAME_LOCK_KEY]
+    async with TestClient(TestServer(application)) as client:
+        pending = asyncio.create_task(client.post(
+            f"/api/sessions/{session.name}/input", json={**identity, "text": "private text"},
+        ))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            # No previous inventory is available. The read can still serve
+            # native identities without reconciling persistent history.
+            inventory = await asyncio.wait_for(client.get("/api/sessions"), 1)
+            assert (await inventory.json())["sessions"][0]["name"] == session.name
+            capture = await asyncio.wait_for(client.get(
+                f"/api/sessions/{session.name}/capture",
+                params={name: str(value) for name, value in identity.items()},
+            ), 1)
+            assert await capture.json() == {"text": "visible"}
+
+            title = {"session": session.name, "title": "After release"}
+            refused = await asyncio.wait_for(client.put("/api/session-title", json=title), 1)
+            assert refused.status == 503
+            assert refused.headers["Retry-After"] == "5"
+            assert (await refused.json())["code"] == "session_control_busy"
+            assert lock.diagnostics()["waiters"] == 0
+
+            health = await client.get("/api/health")
+            assert health.status == 503
+            assert (await health.json())["tmuxOk"] is True
+            diagnosis = await (await client.get("/api/session-control/diagnostics")).json()
+            holder = diagnosis["mutationLock"]
+            assert holder["operation"] == "POST /api/sessions/{session}/input"
+            assert holder["acquiredAt"] is not None and holder["heldSeconds"] >= 0.02
+            assert any("stalled_input" in frame for frame in holder["stack"])
+            assert any(task["name"] == holder["owner"] for task in diagnosis["tasks"])
+            assert "Session mutation lock held too long" in caplog.text
+            assert "Request still waiting for response headers" in caplog.text
+            assert "private text" not in caplog.text
+        finally:
+            release.set()
+            await pending
+
+        assert (await client.get("/api/health")).status == 200
+        assert (await client.put("/api/session-title", json=title)).status == 200
 
 
 @pytest.mark.asyncio
@@ -3799,7 +3859,12 @@ async def test_application_cleanup_cancels_active_session_sampler(
     sampler = broker.sampler_task
     assert sampler is not None
 
-    await client.close()
+    try:
+        # Leave the client connected so only the server shutdown can close it.
+        await asyncio.wait_for(client.server.close(), 1)
+        assert await asyncio.wait_for(response.content.read(), 1) == b""
+    finally:
+        await client.close()
 
     assert broker.closed
     assert broker.subscriber_count == 0

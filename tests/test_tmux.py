@@ -1,4 +1,7 @@
+import asyncio
+import os
 import re
+import sys
 import time
 from collections.abc import Sequence
 from dataclasses import replace
@@ -38,6 +41,16 @@ from tmux_console.tmux import (
     validate_tmux_session_name,
     validate_tmux_start_directory,
 )
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="requires inherited POSIX pipes")
+async def test_tmux_command_deadline_closes_pipes_even_if_a_descendant_keeps_them_open():
+    command = [sys.executable, "-c", "import os, time; time.sleep(2 if os.fork() == 0 else 10)"]
+    # Killing the original client leaves stdout and stderr open in the
+    # descendant. The command deadline must still return a TmuxError.
+    async with asyncio.timeout(1):
+        with pytest.raises(TmuxError, match="tmux command timed out"):
+            await TmuxClient(timeout=0.25)._run_command(command)
 
 TMUX_WITH_SESSION_ENV_USAGE = (
     "usage: new-session [-AdDEPX] [-c start-directory] [-e environment] "

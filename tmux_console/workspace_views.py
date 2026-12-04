@@ -226,7 +226,12 @@ class WorkspaceViewRegistry:
     async def close(self) -> None:
         # A normal service shutdown must keep automatic reconnect enabled.
         self._closing = True
-        await asyncio.gather(*(
-            attachment.websocket.close(code=1001, message=b"Server restarting")
-            for attachment in tuple(self.attachments.values())
-        ), return_exceptions=True)
+        try:
+            async with asyncio.timeout(1):
+                await asyncio.gather(*(
+                    attachment.websocket.close(code=1001, message=b"Server restarting", drain=False)
+                    for attachment in tuple(self.attachments.values())
+                ), return_exceptions=True)
+        except TimeoutError:
+            # aiohttp force-closes any remaining connections during shutdown.
+            pass
