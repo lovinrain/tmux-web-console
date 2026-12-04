@@ -27,6 +27,7 @@ export interface SessionWorkspaceNavigationProps {
   uncheckedReadySessions?: ReadonlySet<string>;
   onMarkSessionUnread?: (sessionName: string) => void;
   recentsOpen: boolean;
+  standalone?: boolean;
   orientation?: WorkspaceTabOrientation;
   desktopTabRailWidth?: number;
   onDesktopTabRailWidthChange?: (width: number) => void;

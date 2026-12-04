@@ -1,0 +1,68 @@
+name: Muxdeck for macOS
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'desktop/macos/**'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    paths:
+      - 'desktop/macos/**'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Universal macOS app
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Build and verify the app
+        run: |
+          bash desktop/macos/build.sh "$RUNNER_TEMP/muxdeck-macos"
+          app="$RUNNER_TEMP/muxdeck-macos/Muxdeck.app"
+          xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Muxdeck"
+          plutil -lint "$app/Contents/Info.plist"
+      - name: Smoke-test launch and host loading in WebKit
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/muxdeck-smoke"
+          mkdir -p "$fixture/mux"
+          printf '<title>Muxdeck smoke test</title>\n' > "$fixture/mux/index.html"
+          python3 -u -m http.server 57483 --bind 127.0.0.1 --directory "$fixture" > "$fixture/server.log" 2>&1 &
+          server_pid=$!
+          app_pid=
+          cleanup() {
+            if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; fi
+            kill "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for attempt in {1..20}; do
+            if curl -fsS 'http://127.0.0.1:57483/' >/dev/null; then break; fi
+            sleep 0.25
+          done
+          defaults write io.github.lovinrain.Muxdeck serverURL 'http://127.0.0.1:57483/mux/'
+          "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app/Contents/MacOS/Muxdeck" &
+          app_pid=$!
+          for attempt in {1..60}; do
+            if grep -Fq 'GET /mux/ HTTP/' "$fixture/server.log"; then exit 0; fi
+            kill -0 "$app_pid"
+            sleep 0.5
+          done
+          cat "$fixture/server.log"
+          exit 1
+      - name: Package the app
+        run: |
+          ditto -c -k --keepParent "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$RUNNER_TEMP/Muxdeck-macOS-universal.zip"
+      - name: Upload the app
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Muxdeck-macOS-universal
+          path: ${{ runner.temp }}/Muxdeck-macOS-universal.zip
+          if-no-files-found: error

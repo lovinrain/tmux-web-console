@@ -6,6 +6,7 @@ import "./ForkSyncControls.css";
 
 export interface ForkSyncControlsProps {
   active: boolean;
+  desktopPaired?: boolean;
   linked?: boolean;
   available: boolean;
   href: string;
@@ -16,13 +17,13 @@ export interface ForkSyncControlsProps {
   views?: WorkspaceViewsController;
 }
 
-export function ForkSyncControls({ active, linked = active, available, href, prepareFork, unlink, problem, onFork, views }: ForkSyncControlsProps) {
+export function ForkSyncControls({ active, desktopPaired = false, linked = active, available, href, prepareFork, unlink, problem, onFork, views }: ForkSyncControlsProps) {
   const [showViews, setShowViews] = useState(false);
   const closeViews = useCallback(() => setShowViews(false), []);
   const count = views?.views.filter((view) => view.inScope).length ?? 0;
   return (
     <span className="fork-sync-controls">
-      {available ? (
+      {!desktopPaired && (available ? (
         <a
           className="split-workspace-button fork-sync-view-button"
           href={href}
@@ -44,9 +45,9 @@ export function ForkSyncControls({ active, linked = active, available, href, pre
           title={problem ?? "Open a session or pane view before linking tabs"}>
           <LinkIcon /><span>Synced tab</span>
         </button>
-      )}
-      {active && <span className="fork-sync-status" role="status" title="Session and pane view selections are linked in this browser">Synced</span>}
-      {linked && (
+      ))}
+      {!desktopPaired && active && <span className="fork-sync-status" role="status" title="Session and pane view selections are linked in this browser">Synced</span>}
+      {!desktopPaired && linked && (
           <button type="button" className="split-workspace-button fork-sync-unlink-button"
             aria-label="Unlink this browser tab" title="Keep this view and continue navigating independently" onClick={unlink}>
             <UnlinkIcon width={16} height={16} /><span>Unlink</span>

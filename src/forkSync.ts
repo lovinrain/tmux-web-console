@@ -7,8 +7,11 @@ const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
 export interface ForkSyncSelection {
   workspaceId: string | null;
   tabs: string[];
+  // Temporary workspaces have no server snapshot to share their tab structure.
+  workspaceSearch?: string;
   view: { kind: "session"; sessionName: string }
-    | { kind: "panes"; layout: WorkspacePaneLayout; activePaneId: string | null };
+    | { kind: "panes"; layout: WorkspacePaneLayout; activePaneId: string | null }
+    | { kind: "empty" };
 }
 
 export interface ForkSyncSnapshot {
@@ -58,7 +61,7 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 function identifier(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 256;
+  return typeof value === "string" && value.length > 0 && [...value].length <= 256;
 }
 
 function paneNode(value: unknown, tabs: readonly string[], ids: Set<string>, depth = 0): value is WorkspacePaneNode {
@@ -79,10 +82,12 @@ export function isForkSyncSnapshot(value: unknown): value is ForkSyncSnapshot {
     || !Number.isSafeInteger(value.sequence) || (value.sequence as number) < 1
     || !identifier(value.sender) || typeof value.updatedAt !== "number"
     || !Number.isFinite(value.updatedAt) || !record(value.selection)) return false;
-  const { workspaceId, tabs, view } = value.selection;
+  const { workspaceId, tabs, view, workspaceSearch } = value.selection;
   if (!(workspaceId === null || identifier(workspaceId))
     || !Array.isArray(tabs) || tabs.length > 256 || !tabs.every(identifier)
     || new Set(tabs).size !== tabs.length || !record(view)) return false;
+  if (workspaceSearch !== undefined && (workspaceId !== null || typeof workspaceSearch !== "string")) return false;
+  if (view.kind === "empty") return tabs.length === 0;
   if (view.kind === "session") return identifier(view.sessionName) && tabs.includes(view.sessionName);
   if (view.kind !== "panes" || !record(view.layout)
     || !identifier(view.layout.id) || !identifier(view.layout.name)) return false;
@@ -96,14 +101,14 @@ export function isForkSyncSnapshot(value: unknown): value is ForkSyncSnapshot {
 }
 
 export function forkSyncSelectionKey(selection: ForkSyncSelection): string {
-  // Tab membership is carried for startup/navigation, but sidebar edits alone
-  // must not turn into a new selection or bounce back a received selection.
+  // Ordinary linked tabs share selections. A desktop pair also shares edits
+  // to its temporary workspace, where only one window has a sidebar.
   const view = selection.workspaceId && selection.view.kind === "panes"
     ? { kind: "panes", layoutId: selection.view.layout.id, activePaneId: selection.view.activePaneId }
     : selection.view;
   // Saved panel definitions already follow the versioned workspace stream.
   // Only temporary panels need their definitions sent with each local edit.
-  return JSON.stringify([selection.workspaceId, view]);
+  return JSON.stringify([selection.workspaceId, view, selection.workspaceSearch]);
 }
 
 export function compareForkSyncSnapshots(left: ForkSyncSnapshot, right: ForkSyncSnapshot): number {

@@ -195,6 +195,7 @@ observing a session used by another client.
 
 ## Documentation
 
+- [Muxdeck for macOS and split workspace windows](docs/MACOS.md)
 - [Usage, shortcuts, and configuration](docs/REFERENCE.md)
 - [Agent callback setup and posting reports](docs/AGENT_CALLBACKS.md)
 - [Agent orchestration and `muxdeckctl`](docs/AGENT_ORCHESTRATION.md)

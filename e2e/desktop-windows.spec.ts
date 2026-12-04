@@ -1,0 +1,119 @@
+import { execFileSync } from "node:child_process";
+import { expect, test, type Page } from "@playwright/test";
+import type { SavedWorkspace } from "../src/api";
+import { E2E_AUTH_PASSWORD, E2E_AUTH_USERNAME } from "./authFixture";
+
+const socket = process.env.MUXDECK_PLAYWRIGHT_TMUX_SOCKET;
+if (!socket?.startsWith("muxdeck-playwright-")) {
+  throw new Error("Desktop window checks require the disposable Playwright socket");
+}
+const tmux = ["-L", socket];
+const [alpha, beta, gamma] = ["alpha", "beta", "gamma"].map((name) => `desktop-${process.pid}-${name}`);
+const workspaceIds: string[] = [];
+const pair = "desktop-window-test";
+const nav = (page: Page) => page.getByRole("navigation", { name: "Session workspace" });
+const tab = (page: Page, name: string) => nav(page)
+  .locator(`[data-workspace-session-name="${name}"]`).getByRole("tab");
+
+function setPresentation(value: Window["muxdeckDesktopWindow"]) {
+  window.muxdeckDesktopWindow = value;
+  window.dispatchEvent(new Event("muxdeck-desktop-window"));
+}
+
+test.use({ viewport: { width: 1400, height: 900 } });
+
+test.beforeAll(() => {
+  for (const name of [alpha, beta, gamma]) {
+    execFileSync("tmux", [...tmux, "new-session", "-d", "-s", name, "bash", "--noprofile", "--norc"]);
+  }
+});
+
+test.beforeEach(async ({ context }) => {
+  expect((await context.request.post("/mux/api/auth/login", {
+    data: { username: E2E_AUTH_USERNAME, password: E2E_AUTH_PASSWORD },
+  })).ok()).toBe(true);
+  // Leave room for API requests on the HTTP/1 fixture with several windows open.
+  await context.route("**/api/sessions/stream", (route) => route.abort());
+});
+
+test.afterEach(async ({ context }) => {
+  await Promise.all(context.pages().map((page) => page.close()));
+  for (const id of workspaceIds.splice(0)) {
+    expect((await context.request.delete(`/mux/api/workspaces/${id}`)).ok()).toBe(true);
+  }
+});
+
+test.afterAll(() => {
+  for (const name of [alpha, beta, gamma]) {
+    execFileSync("tmux", [...tmux, "kill-session", "-t", `=${name}`]);
+  }
+});
+
+test("split windows share temporary tabs and selection while other windows stay independent", async ({ page, context }) => {
+  const href = `/mux/session/${alpha}?tab=${alpha}&tab=${beta}&tab=${gamma}`;
+  await page.goto(href);
+  const draft = page.getByRole("textbox", { name: "Staged input", exact: true });
+  await draft.fill("keep this when splitting the window");
+  await page.evaluate(setPresentation, { view: "sessions", pair });
+  await expect(nav(page)).toHaveCount(0);
+  await expect(draft).toHaveValue("keep this when splitting the window");
+
+  const navigator = await context.newPage();
+  const terminalSockets: string[] = [];
+  navigator.on("websocket", (socket) => terminalSockets.push(socket.url()));
+  await navigator.setViewportSize({ width: 460, height: 740 });
+  await navigator.addInitScript(setPresentation, { view: "navigation", pair });
+  await navigator.goto(href);
+  await expect(tab(navigator, alpha)).toHaveAttribute("aria-selected", "true");
+  await expect(nav(navigator)).toHaveAttribute("data-orientation", "vertical");
+  await expect(nav(navigator)).toHaveCSS("height", "740px");
+  await expect(navigator.locator(".terminal-view")).toHaveCount(0);
+
+  const independent = await context.newPage();
+  await independent.goto(href);
+  await tab(navigator, beta).click();
+  await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+  await expect(tab(independent, alpha)).toHaveAttribute("aria-selected", "true");
+
+  await navigator.getByRole("button", { name: `Close ${gamma} quick tab` }).click();
+  await expect(page).not.toHaveURL(new RegExp(`tab=${gamma}`));
+  expect(terminalSockets).toEqual([]);
+
+  await navigator.close();
+  await page.evaluate(setPresentation, null);
+  await expect(tab(page, beta)).toHaveAttribute("aria-selected", "true");
+  await expect(tab(page, gamma)).toHaveCount(0);
+  await expect(tab(independent, gamma)).toBeVisible();
+});
+
+test("the navigator opens saved pane views on the paired display", async ({ page, context }) => {
+  const response = await context.request.post("/mux/api/workspaces", {
+    data: {
+      name: "Desktop window fixture", tabs: [alpha, beta], activeSession: alpha, groups: [],
+      paneLayouts: [{ id: "pair", name: "Pair", root: {
+        id: "split", kind: "split", direction: "horizontal", ratio: 0.5,
+        first: { id: "left", kind: "pane", session: alpha },
+        second: { id: "right", kind: "pane", session: beta },
+      } }],
+    },
+  });
+  expect(response.ok()).toBe(true);
+  const { workspace } = await response.json() as { workspace: SavedWorkspace };
+  workspaceIds.push(workspace.id);
+  const href = `/mux/session/${alpha}?workspace=${workspace.id}`;
+  await page.addInitScript(setPresentation, { view: "sessions", pair });
+  await page.goto(href);
+  await expect(page.locator(".terminal-view")).toBeVisible();
+
+  const navigator = await context.newPage();
+  await navigator.addInitScript(setPresentation, { view: "navigation", pair });
+  await navigator.goto(href);
+  const paneTab = nav(navigator).locator('[data-workspace-pane-layout-id="pair"]').getByRole("tab");
+  await paneTab.click();
+  await expect(paneTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".workspace-pane-leaf")).toHaveCount(2);
+  await expect(nav(page)).toHaveCount(0);
+  await expect(navigator.locator(".workspace-pane-leaf")).toHaveCount(0);
+  await tab(navigator, beta).click();
+  await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+});

@@ -1,0 +1,198 @@
+import AppKit
+import WebKit
+
+@MainActor
+final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    let server: MuxdeckServer
+    let window: NSWindow
+    let webView: WKWebView
+    private(set) var presentation: WorkspaceWindow
+    private weak var app: AppDelegate?
+    private var titleObservation: NSKeyValueObservation?
+
+    init(server: MuxdeckServer, presentation: WorkspaceWindow, configuration: WKWebViewConfiguration, app: AppDelegate) {
+        self.server = server
+        self.presentation = presentation
+        self.app = app
+        // A popup gets its own scripts while sharing the opener's website data store.
+        configuration.userContentController = WKUserContentController()
+        let size = presentation.isNavigator ? NSSize(width: 680, height: 720) : NSSize(width: 1180, height: 820)
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init()
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.collectionBehavior = .fullScreenPrimary
+        window.contentMinSize = NSSize(width: 360, height: 340)
+        window.contentView = webView
+        window.initialFirstResponder = webView
+        window.delegate = self
+        window.center()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.updateTitle() }
+        }
+        setPresentation(presentation)
+    }
+
+    var canSplit: Bool {
+        guard let url = webView.url, server.contains(url), !webView.isLoading else { return false }
+        let base = server.url.path.split(separator: "/").count
+        let path = url.path.split(separator: "/").dropFirst(base)
+        return path.count >= 2 && (path.first == "session" || path.first == "panes")
+            && URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(
+                URLQueryItem(name: "ephemeral", value: "1")
+            ) != true
+    }
+
+    func setPresentation(_ presentation: WorkspaceWindow) {
+        self.presentation = presentation
+        let script = presentation.script
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView.evaluateJavaScript(script, completionHandler: nil)
+        updateTitle()
+    }
+
+    private func updateTitle() {
+        let title = webView.title.flatMap { $0.isEmpty ? nil : $0 } ?? "Muxdeck"
+        window.title = presentation.isNavigator ? "Navigator — \(title)" : title
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        app?.closed(self)
+    }
+
+    private func openExternal(_ url: URL) {
+        if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard action.targetFrame?.isMainFrame == true, let url = action.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        if url.absoluteString == "about:blank" || server.contains(url) {
+            decisionHandler(action.shouldPerformDownload ? .download : .allow)
+        } else if url.scheme == "blob", action.shouldPerformDownload,
+                  let source = action.sourceFrame.request.url, server.contains(source) {
+            decisionHandler(.download)
+        } else {
+            if action.navigationType == .linkActivated { openExternal(url) }
+            decisionHandler(.cancel)
+        }
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let url = action.request.url else { return nil }
+        if url.absoluteString == "about:blank" || server.contains(url) {
+            return app?.openWindow(server: server, url: nil, configuration: configuration).webView
+        }
+        openExternal(url)
+        return nil
+    }
+
+    func webViewDidClose(_ webView: WKWebView) { window.close() }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = !parameters.allowsDirectories
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let attachment = disposition?.lowercased().hasPrefix("attachment") == true
+        decisionHandler(response.isForMainFrame && (attachment || !response.canShowMIMEType) ? .download : .allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.url : nil)
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        showError("Download failed", error: error)
+    }
+
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodHTTPBasic,
+              challenge.protectionSpace.host.lowercased() == server.url.host?.lowercased(),
+              challenge.previousFailureCount == 0 else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        let prompt = NSAlert()
+        prompt.messageText = "Sign in to Muxdeck"
+        prompt.informativeText = server.url.absoluteString
+        prompt.addButton(withTitle: "Sign In")
+        prompt.addButton(withTitle: "Cancel")
+        let username = NSTextField(string: "")
+        username.placeholderString = "Username"
+        let password = NSSecureTextField(string: "")
+        password.placeholderString = "Password"
+        let fields = NSStackView(views: [username, password])
+        fields.orientation = .vertical
+        fields.frame = NSRect(x: 0, y: 0, width: 280, height: 56)
+        for field in [username, password] { field.widthAnchor.constraint(equalToConstant: 280).isActive = true }
+        prompt.accessoryView = fields
+        prompt.window.initialFirstResponder = username
+        prompt.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn {
+                completionHandler(.useCredential, URLCredential(user: username.stringValue,
+                                  password: password.stringValue, persistence: .forSession))
+            } else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        showError("Couldn’t open Muxdeck", error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        showError("Couldn’t open Muxdeck", error: error)
+    }
+
+    private func showError(_ title: String, error: any Error) {
+        let failure = error as NSError
+        // WebKit reports deliberate navigation-policy interruptions with its legacy error code.
+        let interruptedByPolicy = failure.domain == "WebKitErrorDomain" && failure.code == 102
+        guard window.isVisible, window.attachedSheet == nil,
+              !(failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled),
+              !interruptedByPolicy
+        else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = error.localizedDescription
+        alert.beginSheetModal(for: window, completionHandler: nil)
+    }
+}

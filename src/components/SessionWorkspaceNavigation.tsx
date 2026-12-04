@@ -185,6 +185,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
     onChangeSeparator,
     sessions,
     recentsOpen,
+    standalone = false,
     orientation: preferredOrientation = "horizontal",
     desktopTabRailWidth,
     onDesktopTabRailWidthChange,
@@ -235,9 +236,11 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
     recoverableSessions = [],
     onRecreateSession,
   } = props;
-  const { orientation, compactViewport } = useWorkspaceTabOrientation(
+  const { orientation: viewportOrientation, compactViewport: compactWorkspace } = useWorkspaceTabOrientation(
     preferredOrientation,
   );
+  const orientation = standalone ? "vertical" : viewportOrientation;
+  const compactViewport = !standalone && compactWorkspace;
   const [sessionHistoryOpen, setSessionHistoryOpen] = useState(false);
   const activePaneSession = useContext(ActivePaneSessionContext);
   const [sessionAddOpen, setSessionAddOpen] = useState(false);
@@ -1169,20 +1172,21 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
     visibleDesktopTabRailWidth,
   ]);
 
-  const navigationStyle = orientation === "vertical"
+  const resizableRail = orientation === "vertical" && !standalone;
+  const navigationStyle = resizableRail
     ? {
       position: "relative",
       width: `${visibleDesktopTabRailWidth}px`,
       "--desktop-tab-rail-width": `${visibleDesktopTabRailWidth}px`,
     } as CSSProperties
     : undefined;
-  const navigationStackStyle = orientation === "vertical"
+  const navigationStackStyle = resizableRail
     ? {
       width: `${visibleDesktopTabRailWidth}px`,
       "--desktop-tab-rail-width": `${visibleDesktopTabRailWidth}px`,
     } as CSSProperties
     : undefined;
-  const compactDesktopTabRail = orientation === "vertical"
+  const compactDesktopTabRail = resizableRail
     && visibleDesktopTabRailWidth <= COMPACT_DESKTOP_TAB_RAIL_MAX_WIDTH;
 
   const focusSaveReplacement = useCallback(() => {
@@ -2746,7 +2750,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
             <HistoryIcon /><span>Session history</span>
           </button>
           </div>
-          {orientation === "vertical" && (
+          {resizableRail && (
             <div
               className="workspace-tab-rail-resize-handle"
               role="separator"

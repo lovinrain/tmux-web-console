@@ -100,6 +100,7 @@ import { WorkspacePaneBoard } from "./components/WorkspacePaneBoard";
 import {
   SessionWorkspaceNavigation,
 } from "./components/SessionWorkspaceNavigation";
+import { ActivePaneSessionContext } from "./components/workspaceNavigation/context";
 import {
   WorkspaceTabSearchDialog,
 } from "./components/workspaceNavigation/WorkspaceTabSearchDialog";
@@ -173,6 +174,7 @@ import {
 } from "./workspacePaneLayouts";
 import { rebaseWorkspaceEdits } from "./workspaceSync";
 import { forkSyncGroupFromSearch, type ForkSyncSelection } from "./forkSync";
+import { useDesktopWindow } from "./desktopWindow";
 import { useWorkspaceViews } from "./useWorkspaceViews";
 import { useForkSync } from "./useForkSync";
 import { ForkSyncControls } from "./components/ForkSyncControls";
@@ -876,6 +878,8 @@ function RoutedNewSessionScreen({
 function AppRoutes() {
   const { bindings: shortcutBindings } = useShortcutSettings();
   const { theme } = useTheme();
+  const desktopWindow = useDesktopWindow();
+  const desktopPair = desktopWindow?.pair ?? null;
   const [location, setLocation] = useState(currentLocation);
   const [consoleBars, setConsoleBars] = useState(storedConsoleBars);
   const [desktopTabOrientation, setDesktopTabOrientationState] =
@@ -1355,6 +1359,7 @@ function AppRoutes() {
         && (
           currentSessions.some((session) => session.name === loadedRoute.sessionName)
           || forkSyncGroupFromSearch(currentLocation().search)
+          || desktopPair
           || hydratedRecoverable?.some((record) => (
             record.name === loadedRoute.sessionName && record.preArchived
           ))
@@ -1453,6 +1458,7 @@ function AppRoutes() {
       });
     }
   }, [
+    desktopPair,
     detachSavedWorkspace,
     recordWorkspaceGroupsSupport,
     replaceLocation,
@@ -2050,6 +2056,16 @@ function AppRoutes() {
   const paneLayoutRoute = parsePaneLayoutRoute(location.path);
   const locationWorkspaceId = savedWorkspaceIdFromSearch(location.search);
 
+  const navigatorSessionName = activeRoute?.sessionName;
+  const navigatorSessionTitle = desktopWindow?.view === "navigation" && navigatorSessionName
+    ? knownSessions.find((session) => session.name === navigatorSessionName)?.customTitle || navigatorSessionName
+    : null;
+  useEffect(() => {
+    if (desktopWindow?.view !== "navigation" || (!activeRoute && !paneLayoutRoute)) return;
+    const identity = activeWorkspaceIdentity?.id === locationWorkspaceId ? activeWorkspaceIdentity : null;
+    document.title = identity?.name || navigatorSessionTitle || "Muxdeck";
+  }, [desktopWindow?.view, location.path, locationWorkspaceId, activeWorkspaceIdentity, navigatorSessionTitle]);
+
   useLayoutEffect(() => {
     const current = currentLocation();
     if (isBareSessionIndexRoute(current.path)) {
@@ -2086,6 +2102,7 @@ function AppRoutes() {
   }, [replaceLocation, syncLocation]);
 
   const applyForkSyncSelection = useCallback((selection: ForkSyncSelection) => {
+    if (selection.view.kind === "empty" && !desktopPair) return;
     const current = currentLocation();
     const sameWorkspace = savedWorkspaceIdFromSearch(current.search) === selection.workspaceId;
     const loadedSavedWorkspace = Boolean(selection.workspaceId && sameWorkspace
@@ -2098,10 +2115,15 @@ function AppRoutes() {
     const tabs = loadedSavedWorkspace ? [...workspaceRef.current.openSessions] : [...selection.tabs];
     const requiredSessions = sessionName ? [sessionName] : selectedLayout ? workspacePaneSessions(selectedLayout) : [];
     for (const name of requiredSessions) if (!tabs.includes(name)) tabs.push(name);
+    const sharedSearch = desktopPair ? selection.workspaceSearch : undefined;
+    const groups = sharedSearch !== undefined ? workspaceGroupsFromSearch(sharedSearch, tabs)
+      : sameWorkspace ? workspaceRef.current.groups : [];
+    const parents = sharedSearch !== undefined ? workspaceParentsFromSearch(sharedSearch, tabs)
+      : sameWorkspace ? workspaceRef.current.parents ?? {} : {};
+    const folds = sharedSearch !== undefined ? workspaceFoldsFromSearch(sharedSearch, tabs, parents, groups)
+      : sameWorkspace ? workspaceRef.current.folds ?? [] : [];
     const nextWorkspace = restoreWorkspaceTabs(
-      workspaceRef.current, sessionName, tabs,
-      sameWorkspace ? workspaceRef.current.groups : [],
-      sameWorkspace ? workspaceRef.current.parents ?? {} : {}, sameWorkspace ? workspaceRef.current.folds ?? [] : [],
+      workspaceRef.current, sessionName, tabs, groups, parents, folds,
     );
     workspaceRef.current = nextWorkspace;
     setWorkspace(nextWorkspace);
@@ -2124,18 +2146,25 @@ function AppRoutes() {
     );
     const path = selection.view.kind === "session"
       ? sessionPath(selection.view.sessionName, Boolean(parseSessionRoute(current.path)?.recentsOpen))
-      : paneLayoutPath(selection.view.layout.id);
+      : selection.view.kind === "panes" ? paneLayoutPath(selection.view.layout.id) : "/";
     // Replace navigation only. Received selections never replay terminal input
     // or request keyboard/browser focus in the receiving view.
     replaceLocation(window.history.state, path, search);
     syncLocation();
-  }, [replaceLocation, syncLocation]);
+  }, [desktopPair, replaceLocation, syncLocation]);
 
   const forkSyncSelection = useMemo<ForkSyncSelection | null>(() => {
     if (locationWorkspaceId && hydratedWorkspaceId !== locationWorkspaceId) return null;
     const tabs = workspace.openSessions;
+    const workspaceSearch = desktopPair && !locationWorkspaceId
+      ? searchWithWorkspaceState("", tabs, workspace.groups, workspace.parents ?? {}, workspace.folds ?? [])
+      : undefined;
+    const sharedWorkspace = { workspaceId: locationWorkspaceId, tabs, workspaceSearch };
     if (activeRoute && tabs.includes(activeRoute.sessionName)) {
-      return { workspaceId: locationWorkspaceId, tabs, view: { kind: "session", sessionName: activeRoute.sessionName } };
+      return { ...sharedWorkspace, view: { kind: "session", sessionName: activeRoute.sessionName } };
+    }
+    if (desktopPair && isDashboardPath(location.path) && tabs.length === 0) {
+      return { ...sharedWorkspace, view: { kind: "empty" } };
     }
     const layout = paneLayoutRoute && workspacePaneLayouts.find((item) => item.id === paneLayoutRoute.layoutId);
     if (!layout) return null;
@@ -2144,13 +2173,14 @@ function AppRoutes() {
       ? panes.find((pane) => pane.id === activeWorkspacePane.paneId)?.id : null)
       ?? panes[0]?.id ?? null;
     return {
-      workspaceId: locationWorkspaceId, tabs,
+      ...sharedWorkspace,
       view: { kind: "panes", layout, activePaneId },
     };
   }, [activeRoute?.sessionName, paneLayoutRoute?.layoutId, locationWorkspaceId,
-    hydratedWorkspaceId, workspace.openSessions, workspacePaneLayouts, activeWorkspacePane]);
+    hydratedWorkspaceId, workspace, workspacePaneLayouts, activeWorkspacePane, desktopPair, location.path]);
   const workspaceViews = useWorkspaceViews(locationWorkspaceId, location.search, workspace.openSessions);
-  const selectionSync = useForkSync(location.search, forkSyncSelection, applyForkSyncSelection, changeForkSyncSearch, workspaceViews.paused);
+  const selectionSync = useForkSync(location.search, forkSyncSelection, applyForkSyncSelection,
+    changeForkSyncSearch, workspaceViews.paused, desktopPair);
   const forkSync = { ...selectionSync, views: workspaceViews };
 
   useEffect(() => {
@@ -4856,10 +4886,129 @@ function AppRoutes() {
     />
   );
 
-  if (paneLayoutRoute) {
-    const paneLayout = workspacePaneLayouts.find(
-      (layout) => layout.id === paneLayoutRoute.layoutId,
+  const paneLayout = paneLayoutRoute
+    ? workspacePaneLayouts.find((layout) => layout.id === paneLayoutRoute.layoutId)
+    : undefined;
+  const widgetSessionName = paneLayout
+    ? workspacePaneSessions(paneLayout)[0] ?? workspace.recentSessions.find(
+        (sessionName) => workspace.openSessions.includes(sessionName),
+      )
+    : undefined;
+  const navigationOnly = desktopWindow?.view === "navigation";
+  const sessionsOnly = desktopWindow?.view === "sessions";
+  const renderWorkspaceNavigation = (
+    sessionName: string | null,
+    recentsOpen = false,
+    newSessionActive = false,
+  ) => {
+    const callbackSession = sessionName ?? widgetSessionName;
+    return (
+      <SessionWorkspaceNavigation
+        activeSession={sessionName}
+        standalone={navigationOnly}
+        onToggleConsoleControls={sessionName && !navigationOnly ? toggleConsoleControls : undefined}
+        separators={workspaceSeparators.anchors}
+        separatorsBefore={workspaceSeparators.beforeAnchors}
+        separatorsBusy={workspaceSeparators.busy}
+        separatorsError={workspaceSeparators.error}
+        onChangeSeparator={workspaceSeparators.change}
+        onCrossSeparator={workspaceSeparators.cross}
+        openSessions={workspace.openSessions}
+        recentSessions={workspace.recentSessions}
+        groups={workspace.groups}
+        sessionParents={workspace.parents}
+        folds={workspace.folds}
+        onFoldTabs={foldSessionTabs}
+        onUnfoldTabs={unfoldSessionTabs}
+        onFoldAndCloseTabs={foldActions.foldAndClose}
+        onDeleteFold={foldActions.deleteFold}
+        foldCloseDisabledReason={foldCloseDisabledReason}
+        onRecoverFoldSession={foldActions.recover}
+        sessions={knownSessions}
+        uncheckedReadySessions={uncheckedReadySessions}
+        onMarkSessionUnread={markSessionUnread}
+        recentsOpen={recentsOpen}
+        newSessionActive={newSessionActive}
+        tabsVisible={navigationOnly || newSessionActive || consoleBars.sessionTabs}
+        tabActionsVisible={desktopTabActionsVisible}
+        orientation={desktopTabOrientation}
+        desktopTabRailWidth={desktopTabRailWidth}
+        onDesktopTabRailWidthChange={setDesktopTabRailWidth}
+        onSelect={switchSession}
+        onMoveTab={moveSessionTab}
+        onMoveTabs={moveSessionTabs}
+        onReparentSession={reparentSessionTab}
+        onTabSelectionChange={setSelectedWorkspaceTabs}
+        onTransferSelectedSessions={requestBulkWorkspaceTransfer}
+        onBulkSessionAction={requestBulkSessionAction}
+        onSortTabsByWorkingState={sortSessionTabsByWorkingState}
+        onToggleTabActions={() => setDesktopTabActionsVisible(
+          !desktopTabActionsVisible,
+        )}
+        onSaveTabGroup={saveTabGroup}
+        onAddTabsToGroup={addTabsToGroup}
+        onDeleteTabGroup={deleteTabGroup}
+        onToggleTabGroup={toggleTabGroup}
+        onMoveTabGroup={moveTabGroup}
+        onOpenTabInNewWindow={openSessionInNewWindow}
+        onCloseTab={closeSessionTab}
+        onCloseNewSession={newSessionActive ? closeNewSessionView : undefined}
+        onOpenRecents={openRecents}
+        sessionHistoryBack={sessionNavigationHistory.previousSession}
+        sessionHistoryForward={sessionNavigationHistory.nextSession}
+        onNavigateSessionHistory={navigateSessionHistory}
+        onCloseRecents={closeRecents}
+        onClearRecents={clearRecents}
+        onOpenDashboard={returnToDashboard}
+        dashboardWindowHref={dashboardWindowHref}
+        onNewSession={openNewSession}
+        onAddSession={addSessionToWorkspace}
+        onQuickNewSession={createQuickSession}
+        onToggleCallbackSession={callbackSession
+          ? () => toggleWorkspaceCallbackSession(callbackSession)
+          : undefined}
+        quickNewSessionBusy={quickSessionBusy}
+        quickNewSessionError={quickSessionError}
+        onDismissQuickNewSessionError={() => setQuickSessionError(null)}
+        onOpenTabSearch={openTabSearch}
+        missingSessionCount={workspaceRecoveryTargets.length}
+        onRecreateAllMissing={openRecreateDialog}
+        recoverableSessions={recoverableSessions}
+        onRecreateSession={(name) => recreateWorkspaceSession({
+          name,
+          recovery: recoveryByName.get(name),
+        })}
+        paneLayouts={workspacePaneLayouts}
+        activePaneLayoutId={paneLayout?.id ?? null}
+        paneLayoutsBusy={workspacePaneLayoutsBusy}
+        onSelectPaneLayout={selectWorkspacePaneLayout}
+        onCreatePaneLayout={createWorkspacePaneView}
+        workspacePersistenceState={workspacePersistenceState}
+        activeWorkspaceId={locationWorkspaceId}
+        workspaceName={workspaceName}
+        onSwitchWorkspace={openSavedWorkspace}
+        onSaveWorkspace={saveCurrentWorkspace}
+        onRenameWorkspace={renameCurrentWorkspace}
+        onSessionTerminated={terminateOpenSession}
+        onSessionPreArchived={preArchiveOpenSession}
+      />
     );
+  };
+
+  if (navigationOnly && (activeRoute || paneLayoutRoute)) {
+    const panes = paneLayout ? workspacePaneLeaves(paneLayout.root) : [];
+    const activePane = panes.find((pane) => activeWorkspacePane?.layoutId === paneLayout?.id
+      && pane.id === activeWorkspacePane?.paneId) ?? panes[0];
+    return withWorkspaceSyncNotice(
+      <main className="desktop-workspace-navigation" data-desktop-tabs="vertical" aria-label="Workspace navigator">
+        <ActivePaneSessionContext.Provider value={activePane?.session ?? null}>
+          {renderWorkspaceNavigation(activeRoute?.sessionName ?? null, activeRoute?.recentsOpen)}
+        </ActivePaneSessionContext.Provider>
+      </main>,
+    );
+  }
+
+  if (paneLayoutRoute) {
     if (!paneLayout) {
       return withWorkspaceSyncNotice(
         <main className="workspace-pane-loading">
@@ -4870,11 +5019,6 @@ function AppRoutes() {
         </main>,
       );
     }
-    const paneSessionNames = workspacePaneSessions(paneLayout);
-    const widgetSessionName = paneSessionNames[0]
-      ?? workspace.recentSessions.find((sessionName) => (
-        workspace.openSessions.includes(sessionName)
-      ));
     const paneHeaderWidgets = widgetSessionName ? (
       <div className="workspace-header-widgets">
         <ScopedStickyNotes
@@ -4943,93 +5087,6 @@ function AppRoutes() {
         workspaceName={workspaceName}
       />
     ) : undefined;
-    const paneNavigation = (
-      <SessionWorkspaceNavigation
-        activeSession={null}
-        separators={workspaceSeparators.anchors}
-        separatorsBefore={workspaceSeparators.beforeAnchors}
-        separatorsBusy={workspaceSeparators.busy}
-        separatorsError={workspaceSeparators.error}
-        onChangeSeparator={workspaceSeparators.change}
-        onCrossSeparator={workspaceSeparators.cross}
-        openSessions={workspace.openSessions}
-        recentSessions={workspace.recentSessions}
-        groups={workspace.groups}
-        sessionParents={workspace.parents}
-        folds={workspace.folds}
-        onFoldTabs={foldSessionTabs}
-        onUnfoldTabs={unfoldSessionTabs}
-        onFoldAndCloseTabs={foldActions.foldAndClose}
-        onDeleteFold={foldActions.deleteFold}
-        foldCloseDisabledReason={foldCloseDisabledReason}
-        onRecoverFoldSession={foldActions.recover}
-        sessions={knownSessions}
-        uncheckedReadySessions={uncheckedReadySessions}
-        onMarkSessionUnread={markSessionUnread}
-        recentsOpen={false}
-        tabsVisible={consoleBars.sessionTabs}
-        tabActionsVisible={desktopTabActionsVisible}
-        orientation={desktopTabOrientation}
-        desktopTabRailWidth={desktopTabRailWidth}
-        onDesktopTabRailWidthChange={setDesktopTabRailWidth}
-        onSelect={switchSession}
-        onMoveTab={moveSessionTab}
-        onMoveTabs={moveSessionTabs}
-        onReparentSession={reparentSessionTab}
-        onTabSelectionChange={setSelectedWorkspaceTabs}
-        onTransferSelectedSessions={requestBulkWorkspaceTransfer}
-        onBulkSessionAction={requestBulkSessionAction}
-        onSortTabsByWorkingState={sortSessionTabsByWorkingState}
-        onToggleTabActions={() => setDesktopTabActionsVisible(
-          !desktopTabActionsVisible,
-        )}
-        onSaveTabGroup={saveTabGroup}
-        onAddTabsToGroup={addTabsToGroup}
-        onDeleteTabGroup={deleteTabGroup}
-        onToggleTabGroup={toggleTabGroup}
-        onMoveTabGroup={moveTabGroup}
-        onOpenTabInNewWindow={openSessionInNewWindow}
-        onCloseTab={closeSessionTab}
-        onOpenRecents={openRecents}
-        sessionHistoryBack={sessionNavigationHistory.previousSession}
-        sessionHistoryForward={sessionNavigationHistory.nextSession}
-        onNavigateSessionHistory={navigateSessionHistory}
-        onCloseRecents={closeRecents}
-        onClearRecents={clearRecents}
-        onOpenDashboard={returnToDashboard}
-        dashboardWindowHref={dashboardWindowHref}
-        onNewSession={openNewSession}
-        onAddSession={addSessionToWorkspace}
-        onQuickNewSession={createQuickSession}
-        onToggleCallbackSession={widgetSessionName
-          ? () => toggleWorkspaceCallbackSession(widgetSessionName)
-          : undefined}
-        quickNewSessionBusy={quickSessionBusy}
-        quickNewSessionError={quickSessionError}
-        onDismissQuickNewSessionError={() => setQuickSessionError(null)}
-        onOpenTabSearch={openTabSearch}
-            missingSessionCount={workspaceRecoveryTargets.length}
-            onRecreateAllMissing={openRecreateDialog}
-            recoverableSessions={recoverableSessions}
-            onRecreateSession={(name) => recreateWorkspaceSession({
-              name,
-              recovery: recoveryByName.get(name),
-            })}
-        paneLayouts={workspacePaneLayouts}
-        activePaneLayoutId={paneLayout.id}
-        paneLayoutsBusy={workspacePaneLayoutsBusy}
-        onSelectPaneLayout={selectWorkspacePaneLayout}
-        onCreatePaneLayout={createWorkspacePaneView}
-        workspacePersistenceState={workspacePersistenceState}
-        activeWorkspaceId={locationWorkspaceId}
-        workspaceName={workspaceName}
-        onSwitchWorkspace={openSavedWorkspace}
-        onSaveWorkspace={saveCurrentWorkspace}
-        onRenameWorkspace={renameCurrentWorkspace}
-        onSessionTerminated={terminateOpenSession}
-        onSessionPreArchived={preArchiveOpenSession}
-      />
-    );
 
     return withWorkspaceSyncNotice(
       <WorkspacePaneBoard
@@ -5039,11 +5096,11 @@ function AppRoutes() {
         workspaceName={workspaceName}
         workspaceLinks={paneLinks}
         headerWidgets={paneHeaderWidgets}
-        sessionNavigation={paneNavigation}
+        sessionNavigation={sessionsOnly ? undefined : renderWorkspaceNavigation(null)}
         viewSyncControls={<ForkSyncControls {...forkSync} />}
         selectedPaneId={activeWorkspacePane?.layoutId === paneLayout.id ? activeWorkspacePane.paneId : null}
         onActivePaneChange={selectActiveWorkspacePane}
-        desktopTabOrientation={desktopTabOrientation}
+        desktopTabOrientation={sessionsOnly ? "horizontal" : desktopTabOrientation}
         desktopTabRailWidth={desktopTabRailWidth}
         workspacePersistenceState={workspacePersistenceState}
         onChange={updateWorkspacePaneView}
@@ -5174,7 +5231,7 @@ function AppRoutes() {
         )}
         onBack={returnToDashboard}
         dashboardWindowHref={dashboardWindowHref}
-        workspaceOverlayOpen={recentsOpen}
+        workspaceOverlayOpen={!sessionsOnly && recentsOpen}
         onOpenTabSearch={openTabSearch}
         tabSearchOpen={tabSearchOpen}
         sessionHistoryBack={sessionNavigationHistory.previousSession}
@@ -5182,7 +5239,7 @@ function AppRoutes() {
         onNavigateSessionHistory={navigateSessionHistory}
         mobileMode={mobileConsoleMode}
         onMobileModeChange={setMobileConsoleMode}
-        onOpenWorkspaceOverview={openRecents}
+        onOpenWorkspaceOverview={sessionsOnly ? undefined : openRecents}
         onCloseWorkspaceOverview={closeRecents}
         barVisibility={consoleBars}
         onBarVisibilityChange={setConsoleBarVisibility}
@@ -5220,92 +5277,7 @@ function AppRoutes() {
         copySessionDisabled={workspaceBindingPending}
         renameWarning={renameWarning}
         onDismissRenameWarning={dismissRenameWarning}
-        sessionNavigation={(
-          <SessionWorkspaceNavigation
-            activeSession={sessionName}
-            onToggleConsoleControls={toggleConsoleControls}
-            separators={workspaceSeparators.anchors}
-            separatorsBefore={workspaceSeparators.beforeAnchors}
-            separatorsBusy={workspaceSeparators.busy}
-            separatorsError={workspaceSeparators.error}
-            onChangeSeparator={workspaceSeparators.change}
-            onCrossSeparator={workspaceSeparators.cross}
-            openSessions={workspace.openSessions}
-            recentSessions={workspace.recentSessions}
-            groups={workspace.groups}
-            sessionParents={workspace.parents}
-            folds={workspace.folds}
-            onFoldTabs={foldSessionTabs}
-            onUnfoldTabs={unfoldSessionTabs}
-            onFoldAndCloseTabs={foldActions.foldAndClose}
-            onDeleteFold={foldActions.deleteFold}
-            foldCloseDisabledReason={foldCloseDisabledReason}
-            onRecoverFoldSession={foldActions.recover}
-            sessions={knownSessions}
-            uncheckedReadySessions={uncheckedReadySessions}
-            onMarkSessionUnread={markSessionUnread}
-            recentsOpen={recentsOpen}
-            tabsVisible={consoleBars.sessionTabs}
-            tabActionsVisible={desktopTabActionsVisible}
-            orientation={desktopTabOrientation}
-            desktopTabRailWidth={desktopTabRailWidth}
-            onDesktopTabRailWidthChange={setDesktopTabRailWidth}
-            onSelect={switchSession}
-            onMoveTab={moveSessionTab}
-            onMoveTabs={moveSessionTabs}
-            onReparentSession={reparentSessionTab}
-            onTabSelectionChange={setSelectedWorkspaceTabs}
-            onTransferSelectedSessions={requestBulkWorkspaceTransfer}
-            onBulkSessionAction={requestBulkSessionAction}
-            onSortTabsByWorkingState={sortSessionTabsByWorkingState}
-            onToggleTabActions={() => setDesktopTabActionsVisible(
-              !desktopTabActionsVisible,
-            )}
-            onSaveTabGroup={saveTabGroup}
-            onAddTabsToGroup={addTabsToGroup}
-            onDeleteTabGroup={deleteTabGroup}
-            onToggleTabGroup={toggleTabGroup}
-            onMoveTabGroup={moveTabGroup}
-            onOpenTabInNewWindow={openSessionInNewWindow}
-            onCloseTab={closeSessionTab}
-            onOpenRecents={openRecents}
-            sessionHistoryBack={sessionNavigationHistory.previousSession}
-            sessionHistoryForward={sessionNavigationHistory.nextSession}
-            onNavigateSessionHistory={navigateSessionHistory}
-            onCloseRecents={closeRecents}
-            onClearRecents={clearRecents}
-            onOpenDashboard={returnToDashboard}
-            dashboardWindowHref={dashboardWindowHref}
-            onNewSession={openNewSession}
-            onAddSession={addSessionToWorkspace}
-            onQuickNewSession={createQuickSession}
-            onToggleCallbackSession={() => toggleWorkspaceCallbackSession(sessionName)}
-            quickNewSessionBusy={quickSessionBusy}
-            quickNewSessionError={quickSessionError}
-            onDismissQuickNewSessionError={() => setQuickSessionError(null)}
-            onOpenTabSearch={openTabSearch}
-            missingSessionCount={workspaceRecoveryTargets.length}
-            onRecreateAllMissing={openRecreateDialog}
-            recoverableSessions={recoverableSessions}
-            onRecreateSession={(name) => recreateWorkspaceSession({
-              name,
-              recovery: recoveryByName.get(name),
-            })}
-            paneLayouts={workspacePaneLayouts}
-            activePaneLayoutId={null}
-            paneLayoutsBusy={workspacePaneLayoutsBusy}
-            onSelectPaneLayout={selectWorkspacePaneLayout}
-            onCreatePaneLayout={createWorkspacePaneView}
-            workspacePersistenceState={workspacePersistenceState}
-            activeWorkspaceId={locationWorkspaceId}
-            workspaceName={workspaceName}
-            onSwitchWorkspace={openSavedWorkspace}
-            onSaveWorkspace={saveCurrentWorkspace}
-            onRenameWorkspace={renameCurrentWorkspace}
-            onSessionTerminated={terminateOpenSession}
-            onSessionPreArchived={preArchiveOpenSession}
-          />
-        )}
+        sessionNavigation={sessionsOnly ? undefined : renderWorkspaceNavigation(sessionName, recentsOpen)}
       />
     );
   }
@@ -5318,92 +5290,9 @@ function AppRoutes() {
         onActiveChange={setNewSessionViewActive}
         workspaceLoading={workspaceBindingPending}
         desktopTabOrientation={desktopTabOrientation}
-        sessionNavigation={(
-          <SessionWorkspaceNavigation
-            activeSession={null}
-            separators={workspaceSeparators.anchors}
-            separatorsBefore={workspaceSeparators.beforeAnchors}
-            separatorsBusy={workspaceSeparators.busy}
-            separatorsError={workspaceSeparators.error}
-            onChangeSeparator={workspaceSeparators.change}
-            onCrossSeparator={workspaceSeparators.cross}
-            openSessions={workspace.openSessions}
-            recentSessions={workspace.recentSessions}
-            groups={workspace.groups}
-            sessionParents={workspace.parents}
-            folds={workspace.folds}
-            onFoldTabs={foldSessionTabs}
-            onUnfoldTabs={unfoldSessionTabs}
-            onFoldAndCloseTabs={foldActions.foldAndClose}
-            onDeleteFold={foldActions.deleteFold}
-            foldCloseDisabledReason={foldCloseDisabledReason}
-            onRecoverFoldSession={foldActions.recover}
-            sessions={knownSessions}
-            uncheckedReadySessions={uncheckedReadySessions}
-            onMarkSessionUnread={markSessionUnread}
-            recentsOpen={newSessionRoute.recentsOpen}
-            newSessionActive
-            tabActionsVisible={desktopTabActionsVisible}
-            orientation={desktopTabOrientation}
-            desktopTabRailWidth={desktopTabRailWidth}
-            onDesktopTabRailWidthChange={setDesktopTabRailWidth}
-            onSelect={switchSession}
-            onMoveTab={moveSessionTab}
-            onMoveTabs={moveSessionTabs}
-            onReparentSession={reparentSessionTab}
-            onTabSelectionChange={setSelectedWorkspaceTabs}
-            onTransferSelectedSessions={requestBulkWorkspaceTransfer}
-            onBulkSessionAction={requestBulkSessionAction}
-            onSortTabsByWorkingState={sortSessionTabsByWorkingState}
-            onToggleTabActions={() => setDesktopTabActionsVisible(
-              !desktopTabActionsVisible,
-            )}
-            onSaveTabGroup={saveTabGroup}
-            onAddTabsToGroup={addTabsToGroup}
-            onDeleteTabGroup={deleteTabGroup}
-            onToggleTabGroup={toggleTabGroup}
-            onMoveTabGroup={moveTabGroup}
-            onOpenTabInNewWindow={openSessionInNewWindow}
-            onCloseTab={closeSessionTab}
-            onCloseNewSession={closeNewSessionView}
-            onOpenRecents={openRecents}
-            sessionHistoryBack={sessionNavigationHistory.previousSession}
-            sessionHistoryForward={sessionNavigationHistory.nextSession}
-            onNavigateSessionHistory={navigateSessionHistory}
-            onCloseRecents={closeRecents}
-            onClearRecents={clearRecents}
-            onOpenDashboard={returnToDashboard}
-            dashboardWindowHref={dashboardWindowHref}
-            onNewSession={openNewSession}
-            onAddSession={addSessionToWorkspace}
-            onQuickNewSession={createQuickSession}
-            onToggleCallbackSession={undefined}
-            quickNewSessionBusy={quickSessionBusy}
-            quickNewSessionError={quickSessionError}
-            onDismissQuickNewSessionError={() => setQuickSessionError(null)}
-            onOpenTabSearch={openTabSearch}
-            missingSessionCount={workspaceRecoveryTargets.length}
-            onRecreateAllMissing={openRecreateDialog}
-            recoverableSessions={recoverableSessions}
-            onRecreateSession={(name) => recreateWorkspaceSession({
-              name,
-              recovery: recoveryByName.get(name),
-            })}
-            paneLayouts={workspacePaneLayouts}
-            activePaneLayoutId={null}
-            paneLayoutsBusy={workspacePaneLayoutsBusy}
-            onSelectPaneLayout={selectWorkspacePaneLayout}
-            onCreatePaneLayout={createWorkspacePaneView}
-            workspacePersistenceState={workspacePersistenceState}
-            activeWorkspaceId={locationWorkspaceId}
-            workspaceName={workspaceName}
-            onSwitchWorkspace={openSavedWorkspace}
-            onSaveWorkspace={saveCurrentWorkspace}
-            onRenameWorkspace={renameCurrentWorkspace}
-            onSessionTerminated={terminateOpenSession}
-            onSessionPreArchived={preArchiveOpenSession}
-          />
-        )}
+        sessionNavigation={desktopWindow
+          ? undefined
+          : renderWorkspaceNavigation(null, newSessionRoute.recentsOpen, true)}
       />
     );
   }

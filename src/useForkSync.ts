@@ -29,9 +29,11 @@ export function useForkSync(
   onSelection: (selection: ForkSyncSelection) => void,
   onSearchChange: (search: string) => void,
   paused = false,
+  desktopPair: string | null = null,
 ) {
   const requestedGroup = forkSyncGroupFromSearch(search);
-  const group = requestedGroup && !unlinked(requestedGroup) ? requestedGroup : null;
+  const browserGroup = requestedGroup && !unlinked(requestedGroup) ? requestedGroup : null;
+  const group = desktopPair ? `desktop:${desktopPair}` : browserGroup;
   const [sender] = useState(newForkSyncId);
   const [newGroup, setNewGroup] = useState(newForkSyncId);
   const [problem, setProblem] = useState<string | null>(null);
@@ -45,8 +47,8 @@ export function useForkSync(
   const supported = typeof window.BroadcastChannel === "function";
 
   useEffect(() => {
-    if (requestedGroup && !group) onSearchChange(searchWithForkSyncGroup(search, null));
-  }, [requestedGroup, group, search, onSearchChange]);
+    if (requestedGroup && !browserGroup) onSearchChange(searchWithForkSyncGroup(search, null));
+  }, [requestedGroup, browserGroup, search, onSearchChange]);
 
   useEffect(() => {
     if (!group || !supported || paused) return;
@@ -93,8 +95,8 @@ export function useForkSync(
 
   const prepareFork = useCallback(() => {
     const current = selectionRef.current;
-    if (!current || !supported || paused) return window.location.href;
-    const nextGroup = group ?? newGroup;
+    if (!current || !supported || paused || desktopPair) return window.location.href;
+    const nextGroup = browserGroup ?? newGroup;
     const storage = sharedStorage();
     if (peer.current?.group === nextGroup) peer.current.select(current, true);
     else {
@@ -109,25 +111,27 @@ export function useForkSync(
     const destination = new URL(window.location.href);
     destination.href = new URL(workspaceHref(destination.pathname, nextSearch, destination.hash), destination).href;
     return destination.href;
-  }, [group, newGroup, onSearchChange, sender, supported, paused]);
+  }, [browserGroup, newGroup, onSearchChange, sender, supported, paused, desktopPair]);
 
   const unlink = useCallback(() => {
-    if (group) {
-      try { window.sessionStorage.setItem(`${UNLINKED_PREFIX}${group}`, "1"); } catch { /* URL removal also detaches. */ }
+    if (desktopPair) return;
+    if (browserGroup) {
+      try { window.sessionStorage.setItem(`${UNLINKED_PREFIX}${browserGroup}`, "1"); } catch { /* URL removal also detaches. */ }
     }
     peer.current?.close();
     peer.current = null;
     enableLocalViewPreferences();
     onSearchChange(searchWithForkSyncGroup(workspaceSearchFromLocation(window.location), null));
     setNewGroup(newForkSyncId());
-  }, [group, onSearchChange]);
+  }, [browserGroup, onSearchChange, desktopPair]);
 
   const destination = new URL(window.location.href);
   destination.href = new URL(workspaceHref(
-    destination.pathname, searchWithForkSyncGroup(search, group ?? newGroup), destination.hash,
+    destination.pathname, searchWithForkSyncGroup(search, browserGroup ?? newGroup), destination.hash,
   ), destination).href;
   return {
-    linked: Boolean(group),
+    desktopPaired: Boolean(desktopPair),
+    linked: Boolean(browserGroup),
     active: Boolean(group) && supported && problem === null && !paused,
     available: supported && selection !== null && problem === null && !paused,
     href: destination.href,

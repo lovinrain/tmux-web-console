@@ -747,6 +747,7 @@ export function WorkspacePaneBoard({
         ? "workspace-pane-screen pane-navigation-armed"
         : "workspace-pane-screen"}
       data-desktop-tabs={desktopTabOrientation}
+      data-session-tabs-visible={Boolean(sessionNavigation)}
       style={{ "--desktop-tab-rail-width": `${desktopTabRailWidth}px` } as React.CSSProperties}
     >
       <div className="workspace-pane-mobile-unavailable">
@@ -856,11 +857,13 @@ export function WorkspacePaneBoard({
           </button>
         </div>
       </header>
-      <ActivePaneSessionContext.Provider value={
-        workspacePaneLeaves(draft.root).find((pane) => pane.id === activePaneId)?.session ?? null
-      }>
-        <div className="workspace-pane-navigation">{sessionNavigation}</div>
-      </ActivePaneSessionContext.Provider>
+      {sessionNavigation && (
+        <ActivePaneSessionContext.Provider value={
+          workspacePaneLeaves(draft.root).find((pane) => pane.id === activePaneId)?.session ?? null
+        }>
+          <div className="workspace-pane-navigation">{sessionNavigation}</div>
+        </ActivePaneSessionContext.Provider>
+      )}
       {error && (
         <aside className="workspace-pane-error" role="alert">
           <span>{error}</span>
