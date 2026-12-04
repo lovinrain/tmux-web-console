@@ -15,7 +15,10 @@ const tmux = ["-L", socket];
 // composer; both keep the same terminal bytes after a browser theme toggle.
 const fixture = `import ctypes, os, select, signal, sys, termios, tty
 kind, color, recording = sys.argv[1:]
-history_color = {'48;5;235': '48;5;236', '48;2;240;240;235': '48;2;245;245;240'}[color]
+indexed = color == '48;5;235'
+history_color = '48;5;238' if indexed else '48;2;68;68;68'
+history_text = '38;5;255' if indexed else '38;2;238;238;238'
+draft_text = '38;5;233' if indexed else '38;2;18;18;18'
 assert ctypes.CDLL(None).prctl(15, kind.encode(), 0, 0, 0) == 0
 tty.setraw(sys.stdin.fileno())
 dirty = True
@@ -31,18 +34,18 @@ with open(recording, 'wb', buffering=0) as captured:
             cols, rows = os.get_terminal_size()
             top = max(12, rows - 6)
             output = '\\x1b[0m\\x1b[2J\\x1b[H'
-            def row(y, text, background):
-                return f'\\x1b[{y};1H\\x1b[39;{background}m' + text.ljust(cols) + '\\x1b[0m'
-            output += row(2, '› HISTORICAL_PROMPT', history_color)
-            output += row(3, '  HISTORICAL_CONTINUATION', history_color)
+            def row(y, text, background, foreground='39'):
+                return f'\\x1b[{y};1H\\x1b[{foreground};{background}m' + text.ljust(cols) + '\\x1b[0m'
+            output += row(2, '› HISTORICAL_PROMPT', history_color, history_text)
+            output += row(3, '  HISTORICAL_CONTINUATION', history_color, history_text)
             output += row(4, 'COLORED_BLOCK', '48;2;120;20;40')
-            output += row(5, 'NEUTRAL_OUTPUT', color)
+            output += row(5, 'NEUTRAL_OUTPUT', color, history_text)
             if submitted:
-                output += row(7, '› SUBMITTED_PROMPT', history_color)
-                output += row(8, '  SUBMITTED_CONTINUATION', history_color)
+                output += row(7, '› SUBMITTED_PROMPT', history_color, history_text)
+                output += row(8, '  SUBMITTED_CONTINUATION', history_color, history_text)
             output += row(top, '', color)
-            output += row(top + 1, '› MUXDECK_THEME_DRAFT', color)
-            output += row(top + 2, '  second draft line', color)
+            output += row(top + 1, '› MUXDECK_THEME_DRAFT', color, draft_text)
+            output += row(top + 2, '  second draft line', color, draft_text)
             output += row(top + 3, '', color)
             output += f'\\x1b[{top - 1};1H\\x1b[?25l' if submitted else f'\\x1b[{top + 2};20H\\x1b[?25h'
             sys.stdout.write(output)
@@ -62,6 +65,26 @@ async function backgrounds(page: Page, text: string) {
     [...new Set(Array.from(row.children, (cell) => getComputedStyle(cell).backgroundColor)
       .filter((color) => color !== "rgba(0, 0, 0, 0)"))],
   );
+}
+
+function textContrast(page: Page, content: string) {
+  return page.locator(".xterm-rows > div").filter({ hasText: content }).evaluate((row) => {
+    const viewport = row.closest(".xterm-scrollable-element")!;
+    const luminance = (color: string) => {
+      const [r, g, b] = color.match(/\d+/g)!.map((channel) => Number(channel) / 255)
+        .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const viewportBackground = getComputedStyle(viewport).backgroundColor;
+    const ratios = Array.from(row.children).filter((cell) => cell.textContent?.trim()).map((cell) => {
+      const style = getComputedStyle(cell);
+      const foreground = luminance(style.color);
+      const background = luminance(style.backgroundColor === "rgba(0, 0, 0, 0)"
+        ? viewportBackground : style.backgroundColor);
+      return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+    });
+    return ratios.length ? Math.min(...ratios) : 0;
+  });
 }
 
 for (const scenario of [
@@ -95,6 +118,7 @@ for (const scenario of [
       await expect(page.locator(".xterm-rows")).toContainText("MUXDECK_THEME_DRAFT");
       const codeColors = await backgrounds(page, "COLORED_BLOCK");
       const neutralColors = await backgrounds(page, "NEUTRAL_OUTPUT");
+      const neutralOutput = page.locator(".xterm-rows > div").filter({ hasText: "NEUTRAL_OUTPUT" }).locator("span").first();
       const themedBackgrounds = async (theme: string, submitted: boolean) => {
         const fill = theme === "light" ? "rgb(240, 240, 235)" : "rgb(40, 42, 41)";
         for (const text of [
@@ -102,9 +126,12 @@ for (const scenario of [
           ...(submitted ? ["SUBMITTED_PROMPT", "SUBMITTED_CONTINUATION"] : []),
         ]) {
           await expect.poll(() => backgrounds(page, text), { message: `${text} follows ${theme} theme` }).toEqual([fill]);
+          await expect.poll(() => textContrast(page, text), { message: `${text} contrast in ${theme}` })
+            .toBeGreaterThanOrEqual(4.5);
         }
         await expect.poll(() => backgrounds(page, "COLORED_BLOCK")).toEqual(codeColors);
         await expect.poll(() => backgrounds(page, "NEUTRAL_OUTPUT")).toEqual(neutralColors);
+        await expect(neutralOutput).toHaveCSS("color", "rgb(238, 238, 238)");
       };
       for (const submitted of [false, true]) {
         if (submitted) {
@@ -234,25 +261,6 @@ test("OMP submitted prompts and draft stay readable across browser themes", asyn
     await expect(page.locator(".xterm-rows")).toContainText("OMP_EDITOR_READY");
     await page.locator(".xterm-helper-textarea").focus();
     await page.keyboard.type("OMP_DRAFT");
-    const textContrast = (content: string) =>
-      page.locator(".xterm-rows > div").filter({ hasText: content }).evaluate((row) => {
-        const viewport = row.closest(".xterm-scrollable-element")!;
-        const luminance = (color: string) => {
-          const [r, g, b] = color.match(/\d+/g)!.map((channel) => Number(channel) / 255)
-            .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        };
-        const viewportBackground = getComputedStyle(viewport).backgroundColor;
-        const ratios = Array.from(row.children).filter((cell) => cell.textContent?.trim()).map((cell) => {
-          const style = getComputedStyle(cell);
-          const foreground = luminance(style.color);
-          const background = luminance(style.backgroundColor === "rgba(0, 0, 0, 0)"
-            ? viewportBackground : style.backgroundColor);
-          return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
-        });
-        return ratios.length ? Math.min(...ratios) : 0;
-      });
-
     for (const [theme, fill] of [["dark", "rgb(59, 62, 60)"], ["light", "rgb(210, 210, 205)"]]) {
       if (theme === "light") {
         await page.getByTitle("Switch to light theme", { exact: true }).click();
@@ -260,10 +268,10 @@ test("OMP submitted prompts and draft stay readable across browser themes", asyn
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       for (const line of ["Submitted request", "Continued on a second line", "Request from a light OMP theme"]) {
         await expect.poll(() => backgrounds(page, line), { message: line }).toEqual([fill]);
-        await expect.poll(() => textContrast(line), { message: line }).toBeGreaterThanOrEqual(4.5);
+        await expect.poll(() => textContrast(page, line), { message: line }).toBeGreaterThanOrEqual(4.5);
       }
       await expect.poll(() => backgrounds(page, "Fixed-color output")).toEqual(["rgb(18, 18, 18)"]);
-      await expect.poll(() => textContrast("OMP_DRAFT")).toBeGreaterThanOrEqual(4.5);
+      await expect.poll(() => textContrast(page, "OMP_DRAFT")).toBeGreaterThanOrEqual(4.5);
       await page.screenshot({ path: `artifacts/omp-prompts-${theme}.png`, animations: "disabled" });
     }
     expect(terminalConnections).toBe(1);

@@ -1,9 +1,15 @@
 import type { IBufferCell, IBufferLine, IDisposable, IMarker, Terminal } from "@xterm/xterm";
 import { TERMINAL_THEMES, type TerminalThemeMode } from "./terminalTheme";
 
+interface TerminalThemeSpan {
+  x: number;
+  width: number;
+  foregroundColor?: string;
+}
+
 export interface TerminalThemeRow {
   y: number;
-  spans: Array<{ x: number; width: number }>;
+  spans: TerminalThemeSpan[];
 }
 
 export interface TerminalRowTheme {
@@ -32,17 +38,23 @@ export function highlightSpans(
   left: number,
   right: number,
   include: (cell: IBufferCell) => boolean = () => true,
+  foreground?: (cell: IBufferCell) => string | undefined,
 ): TerminalThemeRow["spans"] {
   const spans: TerminalThemeRow["spans"] = [];
-  let start: number | null = null;
-  for (let x = left; x <= right; x += 1) {
-    const cell = x < right ? line.getCell(x) : undefined;
+  let span: TerminalThemeSpan | undefined;
+  for (let x = left; x < right; x += 1) {
+    const cell = line.getCell(x);
     // Keep application selection and reverse video above the row highlight.
-    const highlight = cell && !cell.isInverse() && include(cell);
-    if (highlight && start === null) start = x;
-    if (!highlight && start !== null) {
-      spans.push({ x: start, width: x - start });
-      start = null;
+    if (!cell || cell.isInverse() || !include(cell)) {
+      span = undefined;
+      continue;
+    }
+    const foregroundColor = foreground?.(cell);
+    if (span && span.foregroundColor === foregroundColor) {
+      span.width += 1;
+    } else {
+      span = foregroundColor ? { x, width: 1, foregroundColor } : { x, width: 1 };
+      spans.push(span);
     }
   }
   return spans;
@@ -51,7 +63,7 @@ export function highlightSpans(
 export function attachTerminalRowTheme(
   terminal: Terminal,
   profile: {
-    rows: (terminal: Terminal) => TerminalThemeRow[];
+    rows: (terminal: Terminal, backgroundColor: string) => TerminalThemeRow[];
     background: (theme: TerminalThemeMode, terminalBackground?: string) => string;
   },
   initialTheme: TerminalThemeMode,
@@ -78,7 +90,7 @@ export function attachTerminalRowTheme(
       clear();
       activeBuffer = buffer;
     }
-    const rows = profile.rows(terminal).filter((row) => row.spans.length > 0);
+    const rows = profile.rows(terminal, backgroundColor).filter((row) => row.spans.length > 0);
     const nextSignature = JSON.stringify([backgroundColor, rows]);
     if (
       signature === nextSignature

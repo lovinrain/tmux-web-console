@@ -1,12 +1,14 @@
 import type { IBuffer, IBufferCell, IBufferLine, IDecorationOptions, IMarker, Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachCodexComposerTheme } from "./codexComposerTheme";
+import { TERMINAL_PALETTE_THEMES } from "./terminalTheme";
 
 interface CellSpec {
   char: string;
   color: number;
   mode: "palette" | "rgb" | "default";
   inverse?: boolean;
+  foreground?: { color: number; mode: "rgb" | "palette" };
 }
 
 function fixture(color = 235, mode: CellSpec["mode"] = "palette", prompt = "›") {
@@ -26,6 +28,9 @@ function fixture(color = 235, mode: CellSpec["mode"] = "palette", prompt = "›"
     isBgDefault: () => spec.mode === "default",
     isBgPalette: () => spec.mode === "palette",
     isBgRGB: () => spec.mode === "rgb",
+    getFgColor: () => spec.foreground?.color ?? -1,
+    isFgRGB: () => spec.foreground?.mode === "rgb",
+    isFgPalette: () => spec.foreground?.mode === "palette",
     isInverse: () => spec.inverse ? 1 : 0,
   } as IBufferCell);
   const buffer = {
@@ -53,6 +58,7 @@ function fixture(color = 235, mode: CellSpec["mode"] = "palette", prompt = "›"
   const terminal = {
     cols,
     rows: cells.length,
+    options: {},
     buffer: { active: buffer, onBufferChange: listen("buffer") },
     onWriteParsed: listen("write"),
     onResize: listen("resize"),
@@ -167,6 +173,34 @@ describe("Codex input and sent-message theme adapter", () => {
     expect(view.active().filter(({ options }) => options.marker.line === 1)
       .map(({ options }) => [options.x, options.width])).toEqual([[0, 3], [4, 26]]);
     expect(view.active().every(({ options }) => !Object.hasOwn(options, "foregroundColor"))).toBe(true);
+    adapter.dispose();
+  });
+
+  it("replaces only low-contrast fixed foregrounds on prompt cells with the active palette's foreground", () => {
+    const view = fixture();
+    sentMessage(view);
+    view.cells[1][2].foreground = { color: 255, mode: "palette" };
+    view.cells[1][3].foreground = { color: 0xeeeeee, mode: "rgb" };
+    view.cells[1][4].foreground = { color: 0x0550ae, mode: "rgb" };
+    view.cells[1][5].foreground = { color: 39, mode: "palette" };
+    view.cells[1][6].foreground = { color: 7, mode: "palette" };
+    view.cells[1][7].foreground = { color: 0xeeeeee, mode: "rgb" };
+    view.cells[1][7].inverse = true;
+    const original = JSON.stringify(view.cells);
+    view.terminal.options.theme = TERMINAL_PALETTE_THEMES.paper;
+    const adapter = attachCodexComposerTheme(view.terminal, "light");
+
+    const foregroundSpans = () => view.active().map(({ options }) => options)
+      .filter(({ foregroundColor }) => foregroundColor)
+      .map(({ marker, x, width, foregroundColor }) => [marker.line, x, width, foregroundColor]);
+    expect(foregroundSpans()).toEqual([[1, 2, 2, "#242a24"], [1, 5, 1, "#242a24"]]);
+    view.terminal.options.theme = TERMINAL_PALETTE_THEMES["github-light"];
+    adapter.setTheme("light", view.terminal.options.theme.background);
+    expect(foregroundSpans()).toEqual([[1, 2, 2, "#24292f"], [1, 5, 1, "#24292f"]]);
+    view.terminal.options.theme = TERMINAL_PALETTE_THEMES.muxdeck;
+    adapter.setTheme("dark", view.terminal.options.theme.background);
+    expect(foregroundSpans()).toEqual([[1, 4, 1, "#e3e8df"]]);
+    expect(JSON.stringify(view.cells)).toBe(original);
     adapter.dispose();
   });
 

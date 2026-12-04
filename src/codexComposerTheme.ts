@@ -12,6 +12,55 @@ function composerBackground(theme: TerminalThemeMode, terminalBackground?: strin
   return shadeTerminalBackground(theme, terminalBackground, theme === "dark" ? 0.12 : 0.04);
 }
 
+const MIN_PROMPT_CONTRAST = 4.5;
+const ANSI_CUBE = [0, 95, 135, 175, 215, 255];
+const SRGB_LUMINANCE = Array.from({ length: 256 }, (_, value) => {
+  const channel = value / 255;
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+});
+
+function relativeLuminance(rgb: number): number {
+  return 0.2126 * SRGB_LUMINANCE[rgb >>> 16]
+    + 0.7152 * SRGB_LUMINANCE[(rgb >>> 8) & 255]
+    + 0.0722 * SRGB_LUMINANCE[rgb & 255];
+}
+
+function parseHex(color: string | undefined): number | undefined {
+  return color && /^#[0-9a-f]{6}$/i.test(color) ? Number.parseInt(color.slice(1), 16) : undefined;
+}
+
+function indexedRgb(index: number): number {
+  if (index >= 232) return (8 + 10 * (index - 232)) * 0x010101;
+  const offset = index - 16;
+  return (ANSI_CUBE[Math.floor(offset / 36)] << 16)
+    | (ANSI_CUBE[Math.floor(offset / 6) % 6] << 8)
+    | ANSI_CUBE[offset % 6];
+}
+
+function promptForeground(terminal: Terminal, backgroundColor: string) {
+  const theme = terminal.options.theme;
+  const background = relativeLuminance(Number.parseInt(backgroundColor.slice(1), 16));
+  const readable = (rgb: number) => {
+    const foreground = relativeLuminance(rgb);
+    return (Math.max(foreground, background) + 0.05)
+      / (Math.min(foreground, background) + 0.05) >= MIN_PROMPT_CONTRAST;
+  };
+  const themedForeground = parseHex(theme?.foreground);
+  const fallback = themedForeground !== undefined && readable(themedForeground)
+    ? theme?.foreground
+    : readable(0) ? "#000000" : "#ffffff";
+
+  return (cell: IBufferCell): string | undefined => {
+    const color = cell.getFgColor();
+    if (cell.isFgRGB()) return readable(color) ? undefined : fallback;
+    // The first 16 ANSI colors and the default foreground already use the
+    // browser palette. Codex's fixed RGB and extended ANSI colors can outlive it.
+    if (!cell.isFgPalette() || color < 16) return;
+    const rgb = parseHex(theme?.extendedAnsi?.[color - 16]) ?? indexedRgb(color);
+    return readable(rgb) ? undefined : fallback;
+  };
+}
+
 interface Background {
   mode: number;
   color: number;
@@ -82,7 +131,7 @@ function hasPrompt(buffer: IBuffer, band: BackgroundBand, pattern: RegExp, endY 
   return false;
 }
 
-function composerRows(terminal: Terminal): TerminalThemeRow[] {
+function composerRows(terminal: Terminal, backgroundColor: string): TerminalThemeRow[] {
   const buffer = terminal.buffer.active;
   const cursorY = buffer.baseY + buffer.cursorY;
   const cursorX = Math.min(buffer.cursorX, terminal.cols - 1);
@@ -108,16 +157,17 @@ function composerRows(terminal: Terminal): TerminalThemeRow[] {
   }
 
   const rows = new Map<number, TerminalThemeRow>();
+  const foreground = promptForeground(terminal, backgroundColor);
   for (const { left, right, top, bottom } of bands) {
     for (let y = Math.max(top, buffer.viewportY); y <= Math.min(bottom, viewportEnd - 1); y += 1) {
       const line = buffer.getLine(y)!;
-      rows.set(y, { y, spans: highlightSpans(line, left, right) });
+      rows.set(y, { y, spans: highlightSpans(line, left, right, undefined, foreground) });
     }
   }
   return [...rows.values()].sort((a, b) => a.y - b.y);
 }
 
-/** Recolors the Codex composer and visible sent-message bands without changing terminal data. */
+/** Adapts the Codex composer and visible sent messages without changing terminal data. */
 export function attachCodexComposerTheme(
   terminal: Terminal,
   initialTheme: TerminalThemeMode,
