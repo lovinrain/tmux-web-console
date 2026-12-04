@@ -27,7 +27,7 @@ jobs:
         run: |
           bash desktop/macos/build.sh "$RUNNER_TEMP/muxdeck-macos"
           app="$RUNNER_TEMP/muxdeck-macos/Muxdeck.app"
-          xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Muxdeck"
+          xcrun lipo "$app/Contents/MacOS/Muxdeck" -verify_arch arm64 x86_64
           plutil -lint "$app/Contents/Info.plist"
       - name: Smoke-test launch and host loading in WebKit
         run: |
