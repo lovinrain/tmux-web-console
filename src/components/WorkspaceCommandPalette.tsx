@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { acquireBodyScrollLock } from "../bodyScrollLock";
-import { fuzzyFieldsScore } from "../fuzzySearch";
+import { fuzzyFieldsScore, normalizeFuzzyText } from "../fuzzySearch";
 import {
   directShortcutAria,
   directShortcutLabel,
@@ -41,6 +41,7 @@ export interface WorkspaceCommand {
   shortcut?: string;
   launcherKey?: string;
   launcherCode?: string;
+  aliases?: readonly string[];
   keywords?: readonly string[];
   danger?: boolean;
   disabled?: boolean;
@@ -65,10 +66,14 @@ export function rankWorkspaceCommands(
   commands: readonly WorkspaceCommand[],
   query: string,
 ): RankedWorkspaceCommand[] {
+  const normalizedQuery = normalizeFuzzyText(query);
   return commands
     .flatMap((command, sourceIndex) => {
+      const exactAlias = command.aliases?.find((alias) => (
+        normalizeFuzzyText(alias) === normalizedQuery
+      ));
       const fields = [
-        command.label,
+        exactAlias ?? command.label,
         command.description,
         command.category,
         command.shortcut || "",

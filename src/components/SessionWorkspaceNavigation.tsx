@@ -198,7 +198,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
     onReparentSession,
     onSortTabsByWorkingState,
     onToggleTabActions,
-    onHideInputAndHeader,
+    onToggleConsoleControls,
     onOpenTabInNewWindow,
     onSaveTabGroup,
     onAddTabsToGroup,
@@ -1925,7 +1925,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
       ? sortTabsByWorkingState
       : undefined,
     onToggleTabActions,
-    onHideInputAndHeader,
+    onToggleConsoleControls,
     onCloseActiveTab: activeSession && onCloseTab
       ? () => onCloseTab(activeSession)
       : undefined,

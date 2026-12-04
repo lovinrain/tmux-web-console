@@ -38,7 +38,7 @@ export interface WorkspaceCommandContext {
   onCreateTabGroup?: () => void;
   onSortTabsByWorkingState?: () => void;
   onToggleTabActions?: () => void;
-  onHideInputAndHeader?: () => void;
+  onToggleConsoleControls?: () => void;
   onCloseActiveTab?: () => void;
 }
 
@@ -77,7 +77,7 @@ export function buildWorkspaceCommands({
   onCreateTabGroup,
   onSortTabsByWorkingState,
   onToggleTabActions,
-  onHideInputAndHeader,
+  onToggleConsoleControls,
   onCloseActiveTab,
 }: WorkspaceCommandContext): WorkspaceCommand[] {
   const activeSessionLoaded = Boolean(
@@ -253,14 +253,16 @@ export function buildWorkspaceCommands({
       disabledReason: "Open a live session first.",
     }, "view-session-tabs"),
     {
-      id: "view-hide-input-and-header",
-      label: "hid",
-      description: "Hide staged input and the console header button panel.",
+      id: "view-toggle-console-controls",
+      label: "Toggle staged input and header buttons",
+      description: "Show or hide both console controls in this workspace.",
       category: "View",
-      keywords: ["header", "composer", "input", "controls"],
-      disabled: !activeSessionLoaded || !onHideInputAndHeader,
+      shortcutId: "view-toggle-console-controls",
+      aliases: ["hid"],
+      keywords: ["unhide", "composer", "visibility"],
+      disabled: !activeSessionLoaded || !onToggleConsoleControls,
       disabledReason: "Open a session console first.",
-      run: () => onHideInputAndHeader?.(),
+      run: () => onToggleConsoleControls?.(),
     },
     shortcutCommand({
       id: "view-terminal-focus",

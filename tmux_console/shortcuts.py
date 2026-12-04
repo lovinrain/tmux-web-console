@@ -13,13 +13,14 @@ from typing import Any
 
 LOGGER = logging.getLogger("muxdeck.shortcuts")
 MAX_SHORTCUT_REVISION = (1 << 53) - 1
-SHORTCUT_DOCUMENT_VERSION = 8
+SHORTCUT_DOCUMENT_VERSION = 9
 PREVIOUS_SHORTCUT_DOCUMENT_VERSION = 2
 LEGACY_SHORTCUT_DOCUMENT_VERSION = 1
 QUICK_SESSION_ACTION = "workspace-quick-new-session"
 CALLBACK_ACTION = "workspace-callback"
 INSERT_SNIPPET_ACTION = "input-insert-snippet"
 SCROLLBACK_ACTION = "terminal-scrollback"
+TOGGLE_CONSOLE_CONTROLS_ACTION = "view-toggle-console-controls"
 FLOATING_INPUT_ACTION = "view-floating-input"
 FLOATING_TERMINAL_ACTION = "view-floating-terminal"
 PANE_NAVIGATION_ACTION = "view-pane-navigation"
@@ -70,6 +71,7 @@ DEFAULT_SHORTCUT_BINDINGS: dict[str, dict[str, str | None]] = {
     "session-end": _binding("KeyE", "KeyE"),
     "terminal-copy-mode": _binding("KeyC", "KeyC"),
     "view-tab-actions": _binding("KeyA", "KeyA"),
+    TOGGLE_CONSOLE_CONTROLS_ACTION: _binding(None, "KeyV"),
     "view-session-tabs": _binding("KeyS", "KeyS"),
     "view-terminal-focus": _binding("KeyF", "KeyF"),
     FLOATING_INPUT_ACTION: _binding("KeyY", "KeyY"),
@@ -203,13 +205,15 @@ def _validate_stored_bindings(
         5,
         6,
         7,
+        8,
     }:
         raise ValueError("unsupported document version")
     if not isinstance(value, dict):
         return validate_bindings(value)
 
     current_actions = set(DEFAULT_SHORTCUT_BINDINGS)
-    version_seven_actions = current_actions - {SCROLLBACK_ACTION}
+    version_eight_actions = current_actions - {TOGGLE_CONSOLE_CONTROLS_ACTION}
+    version_seven_actions = version_eight_actions - {SCROLLBACK_ACTION}
     version_six_actions = version_seven_actions - {INSERT_SNIPPET_ACTION}
     version_five_actions = version_six_actions - {CALLBACK_ACTION}
     version_four_actions = version_five_actions - {PANE_NAVIGATION_ACTION}
@@ -218,7 +222,9 @@ def _validate_stored_bindings(
     version_one_actions = version_two_actions - {QUICK_SESSION_ACTION}
     if set(value) == set(DEFAULT_SHORTCUT_BINDINGS):
         return validate_bindings(value)
-    allowed_actions = [version_seven_actions]
+    allowed_actions = [version_eight_actions]
+    if version <= 7:
+        allowed_actions.append(version_seven_actions)
     if version <= 6:
         allowed_actions.append(version_six_actions)
     if version <= 5:
@@ -236,7 +242,7 @@ def _validate_stored_bindings(
 
     upgraded = copy.deepcopy(value)
 
-    def add_available_binding(action: str, code: str) -> None:
+    def add_available_binding(action: str, code: str, *, direct: bool = True) -> None:
         used_direct = {
             binding.get("direct")
             for binding in upgraded.values()
@@ -248,7 +254,7 @@ def _validate_stored_bindings(
             if isinstance(binding, dict)
         }
         upgraded[action] = _binding(
-            code if code not in used_direct else None,
+            code if direct and code not in used_direct else None,
             code if code not in used_launcher else None,
         )
 
@@ -275,6 +281,8 @@ def _validate_stored_bindings(
         add_available_binding(INSERT_SNIPPET_ACTION, "KeyI")
     if SCROLLBACK_ACTION not in upgraded:
         add_available_binding(SCROLLBACK_ACTION, "KeyP")
+    if TOGGLE_CONSOLE_CONTROLS_ACTION not in upgraded:
+        add_available_binding(TOGGLE_CONSOLE_CONTROLS_ACTION, "KeyV", direct=False)
     return validate_bindings(upgraded)
 
 

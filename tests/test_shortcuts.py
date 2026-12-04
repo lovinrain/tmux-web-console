@@ -18,6 +18,7 @@ from tmux_console.shortcuts import (
     SCROLLBACK_ACTION,
     SHORTCUT_DOCUMENT_VERSION,
     SHORTCUT_STORE_UNAVAILABLE_MESSAGE,
+    TOGGLE_CONSOLE_CONTROLS_ACTION,
     ShortcutRevisionConflict,
     ShortcutStore,
     ShortcutStoreUnavailable,
@@ -60,6 +61,7 @@ def test_shortcut_store_upgrades_version_one_with_new_action_bindings(tmp_path):
     legacy.pop(CALLBACK_ACTION)
     legacy.pop(INSERT_SNIPPET_ACTION)
     legacy.pop(SCROLLBACK_ACTION)
+    legacy.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     legacy["command-palette"]["direct"] = "KeyG"
     path.write_text(
         json.dumps({"version": 1, "revision": 7, "bindings": legacy}),
@@ -102,6 +104,7 @@ def test_shortcut_store_reserves_ctrl_shift_k_for_callback_when_upgrading(tmp_pa
     legacy.pop(CALLBACK_ACTION)
     legacy.pop(INSERT_SNIPPET_ACTION)
     legacy.pop(SCROLLBACK_ACTION)
+    legacy.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     # This is the pre-callback default: K belonged to quick session creation.
     legacy[QUICK_SESSION_ACTION] = {"direct": "KeyK", "launcher": "KeyK"}
     path.write_text(
@@ -130,6 +133,7 @@ def test_shortcut_store_does_not_override_legacy_default_key_conflicts(tmp_path)
     legacy.pop(CALLBACK_ACTION)
     legacy.pop(INSERT_SNIPPET_ACTION)
     legacy.pop(SCROLLBACK_ACTION)
+    legacy.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     legacy["command-palette"]["direct"] = "KeyK"
     legacy["terminal-copy-mode"]["direct"] = "KeyH"
     legacy["command-palette"]["launcher"] = "KeyK"
@@ -162,6 +166,7 @@ def test_shortcut_store_upgrades_version_two_without_overriding_key_y(tmp_path):
     previous.pop(CALLBACK_ACTION)
     previous.pop(INSERT_SNIPPET_ACTION)
     previous.pop(SCROLLBACK_ACTION)
+    previous.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     previous["command-palette"]["direct"] = "KeyY"
     path.write_text(
         json.dumps({
@@ -195,6 +200,7 @@ def test_version_three_adds_terminal_without_overwriting_custom_bindings(tmp_pat
     previous.pop(CALLBACK_ACTION)
     previous.pop(INSERT_SNIPPET_ACTION)
     previous.pop(SCROLLBACK_ACTION)
+    previous.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     previous["command-palette"]["direct"] = "KeyJ"
     path.write_text(json.dumps({"version": 3, "revision": 9, "bindings": previous}))
     snapshot = ShortcutStore(path).get_snapshot()
@@ -210,6 +216,7 @@ def test_version_four_adds_pane_navigation_without_overwriting_key_g(tmp_path):
     previous.pop(CALLBACK_ACTION)
     previous.pop(INSERT_SNIPPET_ACTION)
     previous.pop(SCROLLBACK_ACTION)
+    previous.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     previous["command-palette"]["direct"] = "KeyG"
     path.write_text(json.dumps({"version": 4, "revision": 11, "bindings": previous}))
 
@@ -242,11 +249,40 @@ def test_shortcut_store_rejects_stale_and_conflicting_bindings(tmp_path):
         validate_bindings(duplicate)
 
 
+@pytest.mark.parametrize("occupied_window", [False, True])
+def test_version_eight_adds_the_console_controls_toggle_when_v_is_free(tmp_path, occupied_window):
+    path = tmp_path / "shortcuts.json"
+    previous = bindings()
+    previous.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
+    previous["shortcut-launcher"]["direct"] = "KeyX"
+    previous["command-palette"]["direct"] = "KeyV"
+    if occupied_window:
+        previous["command-palette"]["launcher"] = "KeyV"
+    original = json.dumps({"version": 8, "revision": 4, "bindings": previous})
+    path.write_text(original)
+
+    store = ShortcutStore(path)
+    snapshot = store.get_snapshot()
+    assert snapshot["revision"] == 4
+    assert snapshot["bindings"] == {
+        **previous,
+        TOGGLE_CONSOLE_CONTROLS_ACTION: {
+            "direct": None,
+            "launcher": None if occupied_window else "KeyV",
+        },
+    }
+    assert path.read_text() == original
+    saved = store.replace_bindings(snapshot["bindings"], expected_revision=4)
+    assert json.loads(path.read_text())["version"] == SHORTCUT_DOCUMENT_VERSION
+    assert ShortcutStore(path).get_snapshot() == saved
+
+
 @pytest.mark.parametrize("occupied_layers", [(), ("direct",), ("launcher",), ("direct", "launcher")])
 def test_version_seven_adds_scrollback_without_overwriting_custom_keys(tmp_path, occupied_layers):
     path = tmp_path / "shortcuts.json"
     previous = bindings()
     previous.pop(SCROLLBACK_ACTION)
+    previous.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     for layer in occupied_layers:
         previous["command-palette"][layer] = "KeyP"
     original = json.dumps({"version": 7, "revision": 8, "bindings": previous})
@@ -272,6 +308,7 @@ def test_version_six_adds_insert_snippet_without_overwriting_custom_keys(tmp_pat
     previous = bindings()
     previous.pop(INSERT_SNIPPET_ACTION)
     previous.pop(SCROLLBACK_ACTION)
+    previous.pop(TOGGLE_CONSOLE_CONTROLS_ACTION)
     previous["shortcut-launcher"]["direct"] = "KeyX"
     for layer in occupied_layers:
         previous["command-palette"][layer] = "KeyI"

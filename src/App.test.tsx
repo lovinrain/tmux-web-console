@@ -2486,6 +2486,7 @@ describe("App routing", () => {
   it("applies backend-configured workspace chords and updates button hints", async () => {
     const bindings = cloneShortcutBindings(DEFAULT_SHORTCUT_BINDINGS);
     bindings["workspace-new-session"].direct = "KeyV";
+    bindings["view-toggle-console-controls"].direct = "KeyX";
     getShortcutSettingsMock.mockResolvedValueOnce({ revision: 7, bindings });
     replaceUrl(sessionUrl("alpha", "?tab=alpha&tab=beta"));
     render(<App />);
@@ -2493,6 +2494,20 @@ describe("App routing", () => {
     const newSessionButton = screen.getByRole("button", { name: "New session" });
     await waitFor(() => expect(newSessionButton)
       .toHaveAttribute("aria-keyshortcuts", "Control+Shift+V"));
+
+    act(() => reportKnownSessions?.([session("alpha", "$alpha"), session("beta", "$beta")]));
+    const toolbar = within(screen.getByRole("group", { name: "Console bars" }));
+    const header = toolbar.getByRole("button", { name: "Console header" });
+    const stagedInput = toolbar.getByRole("button", { name: "Staged input" });
+    const toggleChord = { code: "KeyX", key: "X", ctrlKey: true, shiftKey: true };
+    fireEvent.keyDown(window, toggleChord);
+    expect(header).toHaveAttribute("aria-pressed", "false");
+    expect(stagedInput).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyDown(window, { ...toggleChord, repeat: true });
+    expect(header).toHaveAttribute("aria-pressed", "false");
+    fireEvent.keyDown(window, toggleChord);
+    expect(header).toHaveAttribute("aria-pressed", "true");
+    expect(stagedInput).toHaveAttribute("aria-pressed", "true");
 
     const oldShortcut = new KeyboardEvent("keydown", {
       code: "KeyB",

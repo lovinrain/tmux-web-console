@@ -45,6 +45,7 @@ const CORE_SHORTCUT_DEFINITIONS = [
   { id: "terminal-page-down", label: "Preferred page down", group: "Terminal", direct: "KeyD", launcher: "KeyD" },
   { id: "terminal-copy-mode", label: "Copy mode", group: "Terminal", direct: "KeyC", launcher: "KeyC" },
   { id: "view-tab-actions", label: "Tab action buttons", group: "View", direct: "KeyA", launcher: "KeyA" },
+  { id: "view-toggle-console-controls", label: "Toggle staged input and header buttons", group: "View", direct: null, launcher: "KeyV" },
   { id: "view-session-tabs", label: "Session tabs", group: "View", direct: "KeyS", launcher: "KeyS" },
   { id: "view-terminal-focus", label: "Terminal Focus", group: "View", direct: "KeyF", launcher: "KeyF" },
   { id: "view-floating-input", label: "Floating staged input", group: "View", direct: "KeyY", launcher: "KeyY" },
@@ -212,9 +213,13 @@ function normalizePayload(payload: ShortcutSettingsPayload): {
   const actualIds = Object.keys(payload.bindings);
   const missingIds = [...expectedIds].filter((id) => !actualIds.includes(id));
   const legacyMissingCallback = missingIds.includes("workspace-callback");
-  const legacyMissingSnippet = missingIds.includes("input-insert-snippet");
-  const legacyMissingScrollback = missingIds.includes("terminal-scrollback");
-  if (missingIds.some((id) => !["workspace-callback", "input-insert-snippet", "terminal-scrollback"].includes(id))
+  const legacyDefaults = [
+    "input-insert-snippet",
+    "terminal-scrollback",
+    "view-toggle-console-controls",
+  ] as const;
+  const missingDefaults = legacyDefaults.filter((id) => missingIds.includes(id));
+  if (missingIds.some((id) => id !== "workspace-callback" && !missingDefaults.some((action) => action === id))
     || actualIds.some((id) => !expectedIds.has(id))) {
     throw new Error("The shortcut response does not match this Muxdeck version.");
   }
@@ -227,8 +232,7 @@ function normalizePayload(payload: ShortcutSettingsPayload): {
       bindings[action] = { direct: "KeyK", launcher: null };
       continue;
     }
-    if (!binding && action === "input-insert-snippet" && legacyMissingSnippet) continue;
-    if (!binding && action === "terminal-scrollback" && legacyMissingScrollback) continue;
+    if (!binding && missingDefaults.some((id) => id === action)) continue;
     if (!binding || typeof binding !== "object") {
       throw new Error(`The shortcut response is missing ${definition.label}.`);
     }
@@ -250,17 +254,15 @@ function normalizePayload(payload: ShortcutSettingsPayload): {
   ) {
     bindings["workspace-quick-new-session"].direct = null;
   }
-  for (const [action, code, missing] of [
-    ["input-insert-snippet", "KeyI", legacyMissingSnippet],
-    ["terminal-scrollback", "KeyP", legacyMissingScrollback],
-  ] as const) {
-    if (!missing) continue;
+  for (const action of missingDefaults) {
     // New defaults may only claim keys that the existing keymap leaves free.
     for (const layer of ["direct", "launcher"] as const) {
+      const code = bindings[action][layer];
+      if (!code) continue;
       const keyOccupied = Object.entries(bindings).some(([owner, binding]) => (
         owner !== action && binding[layer] === code
       ));
-      bindings[action][layer] = keyOccupied ? null : code;
+      if (keyOccupied) bindings[action][layer] = null;
     }
   }
   const conflicts = shortcutConflictMessages(bindings);

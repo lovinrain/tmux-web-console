@@ -79,8 +79,10 @@ describe("shortcut helpers", () => {
 
 describe("ShortcutSettingsProvider", () => {
   it.each([
-    ["input-insert-snippet", "KeyI"], ["terminal-scrollback", "KeyP"],
-  ] as const)("adds %s to older responses without overwriting occupied layers", async (action, code) => {
+    ["input-insert-snippet", "KeyI", "KeyI"],
+    ["terminal-scrollback", "KeyP", "KeyP"],
+    ["view-toggle-console-controls", "KeyV", null],
+  ] as const)("adds %s to older responses without overwriting occupied layers", async (action, code, direct) => {
     for (const occupied of ["none", "direct", "launcher", "both"]) {
       const occupiedLayers = (["direct", "launcher"] as const).filter((layer) => (
         occupied === "both" || occupied === layer
@@ -99,7 +101,7 @@ describe("ShortcutSettingsProvider", () => {
       await waitFor(() => expect(screen.getByTestId("keymap")).toHaveTextContent('"status":"ready"'));
       const result = JSON.parse(screen.getByTestId("keymap").textContent || "{}");
       expect(result.bindings[action]).toEqual({
-        direct: occupiedLayers.includes("direct") ? null : code,
+        direct: occupiedLayers.includes("direct") ? null : direct,
         launcher: occupiedLayers.includes("launcher") ? null : code,
       });
       for (const [action, binding] of Object.entries(previous.bindings)) {

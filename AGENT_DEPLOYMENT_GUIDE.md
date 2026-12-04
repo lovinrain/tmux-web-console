@@ -580,7 +580,9 @@ aliases on snippet leaves (up to eight non-whitespace words, each at most 32
 characters). Loading a version-1 file does not rewrite it; the next snippet
 save atomically writes version 2, which older releases reject.
 
-The shortcut file uses schema version 8. Version 7 loads by adding Open scrollback
+The shortcut file uses schema version 9. Version 8 adds Toggle staged input and
+header buttons with `KeyV` in the shortcut window when it is available. Version
+7 loads by adding Open scrollback
 with `KeyP` only in unoccupied direct/shortcut-window layers. Version 6 loads by adding Insert snippet
 with `KeyI` only in unoccupied direct/shortcut-window layers. Existing custom
 bindings, including the shortcut-window opening chord, remain unchanged.
@@ -593,8 +595,8 @@ floating utility-terminal binding with `KeyJ`; version 2 adds the floating
 staged-input binding with `KeyY`, and version 1 first adds the quick
 temporary-session binding with `KeyK`. Each legacy upgrade adds the later bindings
 in that order; occupied keys leave only that layer unbound. The next keymap save
-atomically writes version 8. Releases that only understand versions 1 through 7
-reject version 8. An unreadable, malformed,
+atomically writes version 9. Releases that only understand versions 1 through 8
+reject version 9. An unreadable, malformed,
 conflicting, or unsupported shortcut file makes that store unavailable instead
 of overwriting it.
 

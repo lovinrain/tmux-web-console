@@ -880,8 +880,8 @@ describe("SessionWorkspaceNavigation", () => {
   });
 
   it("fuzzy-searches and runs desktop commands and open tabs", async () => {
-    const onHideInputAndHeader = vi.fn();
-    const props = navigationProps({ onHideInputAndHeader });
+    const onToggleConsoleControls = vi.fn();
+    const props = navigationProps({ onToggleConsoleControls });
     const shortcutActions: ShortcutActionId[] = [];
     const captureShortcut = (event: Event) => {
       shortcutActions.push((event as CustomEvent<ShortcutActionId>).detail);
@@ -926,11 +926,13 @@ describe("SessionWorkspaceNavigation", () => {
     const hidePalette = screen.getByRole("dialog", { name: "Run a command" });
     const hideSearch = within(hidePalette).getByRole("combobox", { name: "Search commands" });
     fireEvent.change(hideSearch, { target: { value: "hid" } });
-    expect(within(hidePalette).getByRole("option", {
-      name: /Hide staged input and the console header button panel/,
-    })).toHaveAttribute("aria-selected", "true");
+    const visibilityCommand = within(hidePalette).getByRole("option", {
+      name: /Toggle staged input and header buttons/,
+    });
+    expect(visibilityCommand).toHaveAttribute("aria-selected", "true");
+    expect(visibilityCommand).toHaveTextContent("Ctrl+Shift+Z, then V");
     fireEvent.keyDown(hideSearch, { key: "Enter" });
-    expect(onHideInputAndHeader).toHaveBeenCalledTimes(1);
+    expect(onToggleConsoleControls).toHaveBeenCalledTimes(1);
 
     fireEvent.click(trigger);
     const tabsPalette = screen.getByRole("dialog", { name: "Run a command" });
@@ -940,7 +942,7 @@ describe("SessionWorkspaceNavigation", () => {
       .toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(tabsSearch, { key: "Enter" });
     expect(shortcutActions).toContain("view-session-tabs");
-    expect(onHideInputAndHeader).toHaveBeenCalledTimes(1);
+    expect(onToggleConsoleControls).toHaveBeenCalledTimes(1);
 
     fireEvent.click(trigger);
     const reopened = screen.getByRole("dialog", { name: "Run a command" });

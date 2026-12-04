@@ -1909,6 +1909,13 @@ function AppRoutes() {
     ));
   }, []);
 
+  const toggleConsoleControls = useCallback(() => {
+    setConsoleBars((current) => {
+      const visible = !current.header && !current.stagedInput;
+      return { ...current, header: visible, stagedInput: visible };
+    });
+  }, []);
+
   useEffect(() => {
     const update = () => {
       navigationGeneration.current += 1;
@@ -3379,8 +3386,9 @@ function AppRoutes() {
       ) return;
 
       const current = currentLocation();
+      const consoleRoute = parseSessionRoute(current.path);
       if (
-        !parseSessionRoute(current.path)
+        !consoleRoute
         && !parseNewSessionRoute(current.path)
         && !parsePaneLayoutRoute(current.path)
       ) return;
@@ -3393,6 +3401,9 @@ function AppRoutes() {
         event,
         shortcutBindings["view-tab-actions"],
       );
+      const togglesConsoleControls = consoleRoute
+        && matchesDirectShortcut(event, shortcutBindings["view-toggle-console-controls"])
+        && knownSessionsRef.current.some((session) => session.name === consoleRoute.sessionName);
       const opensNewSession = matchesDirectShortcut(
         event,
         shortcutBindings["workspace-new-session"],
@@ -3424,6 +3435,7 @@ function AppRoutes() {
       if (
         !searchRequested
         && !togglesTabActions
+        && !togglesConsoleControls
         && !opensNewSession
         && !opensQuickSession
         && !togglesCallback
@@ -3438,6 +3450,11 @@ function AppRoutes() {
 
       if (togglesTabActions) {
         setDesktopTabActionsVisible(!desktopTabActionsVisible);
+        return;
+      }
+
+      if (togglesConsoleControls) {
+        if (!event.repeat) toggleConsoleControls();
         return;
       }
 
@@ -3513,6 +3530,7 @@ function AppRoutes() {
     switchSession,
     tabSearchOpen,
     tabSearchPresentation.floating,
+    toggleConsoleControls,
     toggleWorkspaceCallbackSession,
     workspacePersistenceState,
   ]);
@@ -5205,10 +5223,7 @@ function AppRoutes() {
         sessionNavigation={(
           <SessionWorkspaceNavigation
             activeSession={sessionName}
-            onHideInputAndHeader={() => {
-              setConsoleBarVisibility("header", false);
-              setConsoleBarVisibility("stagedInput", false);
-            }}
+            onToggleConsoleControls={toggleConsoleControls}
             separators={workspaceSeparators.anchors}
             separatorsBefore={workspaceSeparators.beforeAnchors}
             separatorsBusy={workspaceSeparators.busy}

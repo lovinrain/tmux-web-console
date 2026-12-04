@@ -2575,25 +2575,36 @@ test("desktop header hides and restores while preserving the live terminal and m
   }
 
   const inputToggle = toolbar.getByRole("button", { name: "Staged input", exact: true });
-  await page.keyboard.press("Control+Shift+H");
-  let commandSearch = page.getByRole("combobox", { name: "Search commands" });
-  await commandSearch.fill("hid");
-  await expect(page.locator('[role="option"][aria-selected="true"] strong')).toHaveText("hid");
-  await commandSearch.press("Enter");
+  const runVisibilityCommand = async () => {
+    await page.keyboard.press("Control+Shift+H");
+    const palette = page.getByRole("dialog", { name: "Run a command" });
+    const commandSearch = palette.getByRole("combobox", { name: "Search commands" });
+    await commandSearch.fill("hid");
+    await expect(palette.getByRole("option", { selected: true })).toContainText(
+      "Toggle staged input and header buttons",
+    );
+    await commandSearch.press("Enter");
+  };
+  await runVisibilityCommand();
   await expect(header).toBeHidden();
   await expect(page.locator(".staged-composer")).toBeHidden();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(inputToggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByRole("tablist", { name: "Session workspace tabs" })).toBeVisible();
 
-  await page.keyboard.press("Control+Shift+H");
-  commandSearch = page.getByRole("combobox", { name: "Search commands" });
-  await commandSearch.fill("hid");
-  await commandSearch.press("Enter");
+  await runVisibilityCommand();
+  await expect(header).toBeVisible();
+  await expect(draft).toHaveValue("Keep this draft when the header is hidden");
+
+  await inputToggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(inputToggle).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Control+Shift+Z");
+  await page.keyboard.press("v");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(inputToggle).toHaveAttribute("aria-pressed", "false");
-  await toggle.click();
-  await inputToggle.click();
+  await page.keyboard.press("Control+Shift+Z");
+  await page.keyboard.press("v");
   await expect(header).toBeVisible();
   await expect(draft).toHaveValue("Keep this draft when the header is hidden");
 
