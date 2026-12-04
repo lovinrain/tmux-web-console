@@ -94,7 +94,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
         if url.absoluteString == "about:blank" || server.contains(url) {
-            return app?.openWindow(server: server, url: nil, configuration: configuration).webView
+            return app?.openWindow(url: nil, configuration: configuration).webView
         }
         openExternal(url)
         return nil

@@ -29,10 +29,15 @@ jobs:
           app="$RUNNER_TEMP/muxdeck-macos/Muxdeck.app"
           xcrun lipo "$app/Contents/MacOS/Muxdeck" -verify_arch arm64 x86_64
           plutil -lint "$app/Contents/Info.plist"
+          test "$(plutil -extract MuxdeckServerURL raw -o - "$app/Contents/Info.plist")" = 'https://la.99818888.xyz/mux/'
       - name: Smoke-test launch and host loading in WebKit
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/muxdeck-smoke"
+          smoke_app="$RUNNER_TEMP/MuxdeckSmoke.app"
+          ditto "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$smoke_app"
+          plutil -replace MuxdeckServerURL -string 'http://127.0.0.1:57483/mux/' "$smoke_app/Contents/Info.plist"
+          codesign --force --sign - "$smoke_app"
           mkdir -p "$fixture/mux"
           printf '<title>Muxdeck smoke test</title>\n' > "$fixture/mux/index.html"
           python3 -u -m http.server 57483 --bind 127.0.0.1 --directory "$fixture" > "$fixture/server.log" 2>&1 &
@@ -47,8 +52,8 @@ jobs:
             if curl -fsS 'http://127.0.0.1:57483/' >/dev/null; then break; fi
             sleep 0.25
           done
-          defaults write io.github.lovinrain.Muxdeck serverURL 'http://127.0.0.1:57483/mux/'
-          "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app/Contents/MacOS/Muxdeck" &
+          defaults write io.github.lovinrain.Muxdeck serverURL 'http://127.0.0.1:57483/previous-server/'
+          "$smoke_app/Contents/MacOS/Muxdeck" &
           app_pid=$!
           for attempt in {1..60}; do
             if grep -Fq 'GET /mux/ HTTP/' "$fixture/server.log"; then exit 0; fi

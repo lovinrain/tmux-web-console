@@ -56,13 +56,15 @@ struct MuxdeckServer {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private static let serverKey = "serverURL"
+    private let server: MuxdeckServer
     private var browsers: [BrowserWindow] = []
-    private var server: MuxdeckServer? {
-        UserDefaults.standard.string(forKey: Self.serverKey).flatMap(MuxdeckServer.init)
-    }
     private var currentBrowser: BrowserWindow? {
         browsers.first { $0.window === NSApp.keyWindow || $0.window === NSApp.mainWindow }
+    }
+
+    init(server: MuxdeckServer) {
+        self.server = server
+        super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -78,7 +80,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @discardableResult
     func openWindow(
-        server: MuxdeckServer,
         url: URL?,
         presentation: WorkspaceWindow = .combined,
         configuration: WKWebViewConfiguration? = nil
@@ -100,29 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func newWindow(_ sender: Any?) {
-        if let server { openWindow(server: server, url: server.url) }
-        else { connect(sender) }
-    }
-
-    @objc private func connect(_ sender: Any?) {
-        let prompt = NSAlert()
-        prompt.messageText = "Open Muxdeck Server"
-        prompt.informativeText = "Enter the full Muxdeck address, including its base path."
-        prompt.addButton(withTitle: "Open")
-        prompt.addButton(withTitle: "Cancel")
-        let field = NSTextField(string: server?.url.absoluteString ?? "")
-        field.placeholderString = "https://your-server.example/mux/"
-        field.frame.size = NSSize(width: 350, height: 24)
-        prompt.accessoryView = field
-        prompt.window.initialFirstResponder = field
-        while prompt.runModal() == .alertFirstButtonReturn {
-            if let server = MuxdeckServer(field.stringValue) {
-                UserDefaults.standard.set(server.url.absoluteString, forKey: Self.serverKey)
-                openWindow(server: server, url: server.url)
-                return
-            }
-            prompt.informativeText = "Enter an HTTPS address or an HTTP address on localhost. Include the Muxdeck base path."
-        }
+        openWindow(url: server.url)
     }
 
     @objc private func toggleSplit(_ sender: Any?) {
@@ -136,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard browser.canSplit, let url = browser.webView.url else { return }
         let pair = UUID()
         browser.setPresentation(.sessions(pair))
-        let navigator = openWindow(server: browser.server, url: url, presentation: .navigator(pair))
+        let navigator = openWindow(url: url, presentation: .navigator(pair))
         if let screen = browser.window.screen,
            let other = NSScreen.screens.first(where: { $0 !== screen }) {
             let area = other.visibleFrame.insetBy(dx: 24, dy: 24)
@@ -183,7 +162,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         app.addItem(withTitle: "Quit Muxdeck", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = menu("File")
         command(file, "New Window", #selector(newWindow(_:)), "n")
-        command(file, "Open Muxdeck Server…", #selector(connect(_:)), "l")
         file.addItem(.separator())
         file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = menu("Edit")
@@ -212,9 +190,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 struct MuxdeckApp {
     @MainActor static func main() {
         let app = NSApplication.shared
-        let delegate = AppDelegate()
-        app.delegate = delegate
         app.setActivationPolicy(.regular)
+        guard let address = Bundle.main.object(forInfoDictionaryKey: "MuxdeckServerURL") as? String,
+              let server = MuxdeckServer(address) else {
+            let alert = NSAlert()
+            alert.messageText = "The Muxdeck app has an invalid server address."
+            alert.runModal()
+            return
+        }
+        let delegate = AppDelegate(server: server)
+        app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
 }

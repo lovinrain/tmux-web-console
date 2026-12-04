@@ -14,11 +14,8 @@ bash desktop/macos/build.sh
 open build/macos/Muxdeck.app
 ```
 
-On first launch, enter the full Muxdeck URL, including its base path, such as
-`https://your-server.example/mux/`. A service reached through an SSH port forward
-can use `http://127.0.0.1:7683/mux/`. Sign in as usual. Windows share the app's
-sign-in, which is stored in its WebKit profile. **File → Open Muxdeck Server**
-(⌘L) changes the address for future windows.
+Muxdeck opens `https://la.99818888.xyz/mux/` at launch. Sign in as usual. Windows
+share the app's sign-in through its WebKit profile.
 
 ## Work across windows and displays
 
