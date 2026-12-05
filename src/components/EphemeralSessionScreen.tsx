@@ -157,6 +157,7 @@ export function EphemeralSessionScreen({
       key={refresh}
       ephemeral
       sessionName={sessionName}
+      openFreshSession
       sessionSnapshot={endedSession === sessionName ? null : undefined}
       onBack={closeTab}
       onSessionsChange={receiveSessions}

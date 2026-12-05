@@ -161,6 +161,7 @@ _ALLOWED_ROUTES = (
     ("/api/workspaces/project-1/note", ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")),
     ("/api/sessions/agent/note", ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")),
     ("/api/sessions/agent%2Fworker%20%23one/note", ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")),
+    ("/api/sessions/agent%2Fworker%20%23one/snapshot", ("GET", "HEAD")),
     ("/api/common-note/pages", ("GET", "HEAD", "POST")),
     ("/api/workspaces/project-1/note/pages", ("GET", "HEAD", "POST")),
     ("/api/sessions/agent/note/pages", ("GET", "HEAD", "POST")),

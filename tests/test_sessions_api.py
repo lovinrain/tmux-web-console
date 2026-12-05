@@ -2309,6 +2309,47 @@ async def test_session_snapshot_replays_consistent_metadata_during_rename(tmp_pa
         await client.close()
 
 
+async def test_live_session_lookup_observes_create_and_rename_while_inventory_is_blocked(tmp_path, monkeypatch):
+    tmux = OverlappingRenamingFakeTmux([make_session("before")])
+    titles = SessionTitleStore(tmp_path / "titles.json")
+    titles.set_title("before", "Existing terminal")
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class SlowAgentStatus(FakeAgentStateDetector):
+        async def detect_sessions(self, tmux, sessions):
+            started.set()
+            await release.wait()
+            return {item.name: AgentState("other", "shell") for item in sessions}
+
+    async def create_session(name, **kwargs):
+        tmux._sessions[name] = make_recreated_session(name)
+        return CreatedSession(name, "$2", str(tmp_path))
+
+    monkeypatch.setattr(tmux, "create_session", create_session)
+    application = create_app(
+        tmux=tmux, titles=titles, agent_states=SlowAgentStatus([]), base_path="",
+    )
+    async with TestClient(TestServer(application)) as client:
+        inventory = asyncio.create_task(client.get("/api/sessions"))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            created = await client.post("/api/sessions", json={"name": "new"})
+            assert created.status == 201
+            record = await asyncio.wait_for(client.get("/api/sessions/new/snapshot"), 1)
+            assert (await record.json())["session"]["id"] == "$2"
+
+            renamed = await client.put("/api/session-name", json={"session": "before", "name": "after"})
+            assert renamed.status == 200
+            record = await asyncio.wait_for(client.get("/api/sessions/after/snapshot"), 1)
+            after = (await record.json())["session"]
+            assert (after["id"], after["customTitle"]) == ("$1", "Existing terminal")
+            assert (await (await client.get("/api/sessions/before/snapshot")).json()) == {"session": None}
+            assert not inventory.done()
+        finally:
+            release.set()
+            await inventory
+
+
 async def test_stalled_input_fails_health_and_bounds_waiters_while_reads_continue(
     tmp_path, monkeypatch, caplog,
 ):

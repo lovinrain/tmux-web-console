@@ -5,6 +5,7 @@ import {
   createQueuedMessage,
   deleteQueuedMessage,
   getSnippetTree,
+  getLiveSession,
   listSessionFiles,
   listWorkspaces,
   listQueuedMessages,
@@ -54,6 +55,9 @@ vi.mock("../api", () => ({
   BASE_PATH: "/mux",
   releaseUtilityTerminal: vi.fn().mockResolvedValue(undefined),
   copySession: vi.fn(),
+  getLiveSession: vi.fn((name: string) => listSessions().then((items) => (
+    items.find((item) => item.name === name) ?? null
+  ))),
   listSessions: vi.fn(),
   subscribeToSessions: vi.fn(),
   listSessionHistory: vi.fn(),
@@ -385,6 +389,45 @@ describe("ConsoleScreen session identity copying", () => {
 });
 
 describe("ConsoleScreen session identity", () => {
+  it.each(["open", "switch"] as const)(
+    "resolves a live session while the full inventory is stale on %s", async (mode) => {
+      const previous = session("Previous terminal");
+      const live = { ...session("New terminal", "created"), id: "$2" };
+      const lookup = deferred<Session | null>();
+      let stream!: Parameters<typeof subscribeToSessions>[0];
+      vi.mocked(listSessions).mockResolvedValue([previous]);
+      vi.mocked(getLiveSession).mockReturnValueOnce(lookup.promise);
+      vi.mocked(subscribeToSessions).mockImplementation((options) => {
+        stream = options;
+        return vi.fn();
+      });
+      const props = { onBack: vi.fn(), onRecreateSession: vi.fn() };
+      const view = renderWithTheme(
+        <ConsoleScreen {...props} sessionName={mode === "open" ? "created" : "test"}
+          openFreshSession={mode === "open"} />,
+      );
+      if (mode === "switch") {
+        await screen.findByRole("heading", { name: "Previous terminal" });
+        view.rerender(<ThemeProvider><ConsoleScreen {...props} sessionName="created" /></ThemeProvider>);
+      }
+
+      expect(getLiveSession).toHaveBeenCalledWith("created", expect.any(AbortSignal));
+      act(() => stream.onSessions([previous]));
+      expect(screen.queryByText("This tmux session no longer exists.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Recreate shell" })).not.toBeInTheDocument();
+      await act(async () => lookup.resolve(live));
+      expect(screen.getByRole("heading", { name: "New terminal" })).toBeVisible();
+      act(() => stream.onSessions([previous]));
+      expect(screen.getByRole("heading", { name: "New terminal" })).toBeVisible();
+      expect(subscribeToSessions).toHaveBeenCalledOnce();
+
+      act(() => stream.onSessions([previous, { ...live, customTitle: "Inventory terminal" }]));
+      expect(screen.getByRole("heading", { name: "Inventory terminal" })).toBeVisible();
+      act(() => stream.onSessions([previous]));
+      expect(screen.getByText("This tmux session no longer exists.")).toBeVisible();
+    },
+  );
+
   it("switches from the cached inventory without reconnecting or blanking workspace controls", async () => {
     const first = session("First session");
     const second = {

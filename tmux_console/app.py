@@ -190,7 +190,12 @@ from .snippets import (
     SnippetStore,
     SnippetStoreUnavailable,
 )
-from .status import AgentState, AgentStateDetector, classify_agent_type
+from .status import (
+    AgentState,
+    AgentStateDetector,
+    classify_agent_state,
+    classify_agent_type,
+)
 from .submitted_messages import (
     SubmittedMessageStore,
     SubmittedMessageStoreUnavailable,
@@ -475,6 +480,49 @@ class SessionSnapshotBuilder:
             self._published = result
         return result
 
+    async def get_live_session(self, name: str) -> dict[str, Any]:
+        """Resolve a terminal target without waiting for inventory sampling."""
+        item = await self._tmux.get_session(name)
+        state = classify_agent_state(item.active_pane)
+        return self._session_record(
+            item, state, int(self._clock()),
+            AgentReference(classify_agent_type(item.active_pane), None),
+            workspace_pins=self._workspace_pins(),
+        )
+
+    def _workspace_pins(self) -> set[str]:
+        try:
+            return set(self._workspaces.list_pinned_sessions()) if self._workspaces is not None else set()
+        except WorkspaceStoreUnavailable:
+            return set()
+
+    def _session_record(
+        self, item: Session, state: AgentState, changed_at: int, reference: AgentReference | None,
+        *, workspace_pins: set[str],
+    ) -> dict[str, Any]:
+        record = item.to_dict()
+        for pane, pane_record in zip(item.panes, record["panes"], strict=True):
+            pane_agent_type = classify_agent_type(pane)
+            if pane_agent_type is not None:
+                pane_record["agentType"] = pane_agent_type
+        record.update(
+            {
+                "agentState": state.name,
+                "agentStateReason": state.reason,
+                "agentStateChangedAt": changed_at,
+                "customTitle": self._titles.get_title(item.name),
+                "starred": self._titles.is_starred(item.name),
+                "ignored": self._titles.is_ignored(item.name),
+                "workspacePinned": item.name in workspace_pins,
+                "tags": self._titles.get_tags(item.name),
+                "memorandumCount": self._messages.count_messages(item.name) if self._messages is not None else 0,
+                "queuedMessageCount": self._messages.count_queued_messages(item.name) if self._messages is not None else 0,
+                "agentType": reference.agent_type if reference else None,
+                "agentSessionId": reference.session_id if reference else None,
+            }
+        )
+        return record
+
     def _assemble(
         self, items: list[Session], states: dict[str, AgentState],
         references: dict[str, AgentReference], recovered: dict[str, list[AgentReference]],
@@ -508,14 +556,7 @@ class SessionSnapshotBuilder:
             except WorkLinksUnavailable:
                 # A damaged auxiliary store must not take terminals offline.
                 pass
-        try:
-            workspace_pins = (
-                set(self._workspaces.list_pinned_sessions())
-                if self._workspaces is not None
-                else set()
-            )
-        except WorkspaceStoreUnavailable:
-            workspace_pins = set()
+        workspace_pins = self._workspace_pins()
 
         for item in items:
             state = states[item.name]
@@ -529,38 +570,11 @@ class SessionSnapshotBuilder:
             )
             next_state_history[item.name] = (item.id, state.name, changed_at)
 
-            record = item.to_dict()
-            for pane, pane_record in zip(item.panes, record["panes"], strict=True):
-                pane_agent_type = classify_agent_type(pane)
-                if pane_agent_type is not None:
-                    pane_record["agentType"] = pane_agent_type
+            record = self._session_record(
+                item, state, changed_at, references.get(item.name), workspace_pins=workspace_pins,
+            )
             if item.name in attention:
                 record["readyAttention"] = attention[item.name]
-            reference = references.get(item.name)
-            record.update(
-                {
-                    "agentState": state.name,
-                    "agentStateReason": state.reason,
-                    "agentStateChangedAt": changed_at,
-                    "customTitle": self._titles.get_title(item.name),
-                    "starred": self._titles.is_starred(item.name),
-                    "ignored": self._titles.is_ignored(item.name),
-                    "workspacePinned": item.name in workspace_pins,
-                    "tags": self._titles.get_tags(item.name),
-                    "memorandumCount": (
-                        self._messages.count_messages(item.name)
-                        if self._messages is not None
-                        else 0
-                    ),
-                    "queuedMessageCount": (
-                        self._messages.count_queued_messages(item.name)
-                        if self._messages is not None
-                        else 0
-                    ),
-                    "agentType": reference.agent_type if reference else None,
-                    "agentSessionId": reference.session_id if reference else None,
-                }
-            )
             if self._work_links is not None:
                 record["workLinksAvailable"] = work_link_snapshot is not None
             if work_link_snapshot is not None and self._registry is not None:
@@ -2184,6 +2198,18 @@ def create_app(
         except SessionRegistryUnavailable as error:
             return json_error(str(error), 503)
         return web.json_response(payload)
+
+    async def live_session_snapshot(request: web.Request) -> web.Response:
+        try:
+            name = validate_tmux_session_name(request.match_info["session"])
+            record = await app[SESSION_SNAPSHOTS_KEY].get_live_session(name)
+        except ValueError as error:
+            return json_error(str(error), 400)
+        except TmuxSessionNotFoundError:
+            record = None
+        except TmuxError as error:
+            return json_error(str(error), 503)
+        return web.json_response({"session": record}, headers={"Cache-Control": "no-store"})
 
     def record_created_session(
         created_session: Any,
@@ -4196,6 +4222,7 @@ def create_app(
             }
             if warnings:
                 response["warnings"] = warnings
+            app[SESSION_STREAM_BROKER_KEY].notify_change()
             return web.json_response(response)
 
     async def sessions_stream(request: web.Request) -> web.StreamResponse:
@@ -6871,6 +6898,7 @@ def create_app(
     app.router.add_get(f"{prefix}/api/host-metrics", host_metrics_snapshot)
     app.router.add_get(f"{prefix}/api/sessions", sessions)
     app.router.add_post(f"{prefix}/api/sessions", create_session)
+    app.router.add_get(f"{prefix}/api/sessions/{session_segment}/snapshot", live_session_snapshot)
     app.router.add_post(f"{prefix}/api/sessions/{session_segment}/input", input_session_pane)
     app.router.add_get(f"{prefix}/api/sessions/{session_segment}/capture", capture_session_pane)
     app.router.add_post(f"{prefix}/api/utility-terminal", utility_terminal)

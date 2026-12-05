@@ -5175,6 +5175,7 @@ function AppRoutes() {
     return withWorkspaceSyncNotice(
       <ConsoleScreen
         sessionName={sessionName}
+        openFreshSession
         sessionRecovery={sessionRecovery}
         onRecreateSession={() => recreateWorkspaceSession({
           name: sessionName,

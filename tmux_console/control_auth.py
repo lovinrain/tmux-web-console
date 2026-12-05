@@ -66,6 +66,7 @@ _PATTERN_ROUTES: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = tuple(
         (rf"/api/sessions/{_SESSION}/copy", {"POST"}),
         (rf"/api/sessions/{_SESSION}/input", {"POST"}),
         (rf"/api/sessions/{_SESSION}/capture", _READ),
+        (rf"/api/sessions/{_SESSION}/snapshot", _READ),
         (rf"/api/sessions/{_SESSION}/work-links", _READ | {"POST"}),
         (rf"/api/session-history/{_ID}/work-links", _READ),
         (rf"/api/work-links/{_ID}", _READ | {"PATCH", "DELETE"}),

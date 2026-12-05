@@ -144,6 +144,7 @@ import "./FocusStickyNotes.css";
 import "./ConsoleHeaderCompact.css";
 
 interface ConsoleScreenProps {
+  openFreshSession?: boolean;
   sessionName: string;
   embedded?: boolean;
   ephemeral?: boolean;
@@ -691,6 +692,7 @@ function SessionNavigationControls({
 
 export function ConsoleScreen({
   sessionName,
+  openFreshSession = false,
   embedded = false,
   ephemeral = false,
   instanceId,
@@ -807,7 +809,7 @@ export function ConsoleScreen({
     setFloatingTerminalOpen(open);
   }, [workspaceId, onTemporaryTerminalUsed]);
   const { session, setSession: setLoadedSession, lookupError: currentLookupError } = useConsoleSession(
-    sessionName, sessionSnapshot, onSessionsChange,
+    sessionName, sessionSnapshot, onSessionsChange, openFreshSession,
   );
   const [paneSelection, setPaneSelection] = useState<{
     session: Session | null;

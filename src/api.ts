@@ -314,6 +314,13 @@ export async function listSessions(signal?: AbortSignal): Promise<Session[]> {
   return result.sessions;
 }
 
+export async function getLiveSession(name: string, signal?: AbortSignal): Promise<Session | null> {
+  const result = await jsonRequest<{ session: Session | null }>(
+    `/api/sessions/${encodeURIComponent(name)}/snapshot`, { signal },
+  );
+  return result.session;
+}
+
 export function recoverableSessionsFromList(sessions: Session[]): RecoverableSession[] {
   return (sessions as SessionInventorySnapshot).recoverableSessions ?? [];
 }

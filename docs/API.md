@@ -815,6 +815,7 @@ upgrade to enable conflict protection. See [agent commands](AGENT_ORCHESTRATION.
 | Method and route | Request | Result |
 | --- | --- | --- |
 | `GET /api/sessions` | None | Live session snapshot, metadata, pane identities, agent state/reference, recovery history, and workspace pin state. |
+| `GET /api/sessions/{session}/snapshot` | None | Current terminal target with native pane identity and saved metadata. Returns `{"session": null}` when the name is absent. |
 | `POST /api/sessions` | Optional `name`, `directory`, `theme` (`dark` or `light`), `launchMode`, `command`, `environment`, `remainOnExit`, `requestId` | Creates a tmux session; returns its identity receipt with `201`, or a saved identical receipt with `200` and `duplicate: true`. |
 | `POST /api/sessions/{session}/copy` | `sessionId`; optional `theme` | Creates a session in the source PWD with the next available suffixed name. |
 | `PUT /api/session-name` | `session`, `name` | Renames a live native tmux session and migrates Muxdeck references. |
@@ -1283,7 +1284,9 @@ Both HTTP inventory and stream snapshots include
 `inventoryVersion: {epoch, revision}`. The epoch changes when the server starts;
 the revision advances only when inventory content changes. Compare revisions
 within the same epoch to reject cached stream replays or late HTTP snapshots.
-Session creation and copying wake the shared sampler immediately.
+Creation, copying, and renaming wake the shared sampler immediately. The
+selected terminal can use the single-session snapshot while a full inventory
+refresh is pending. That lookup skips transcript discovery and history updates.
 Read/unread writes also wake the sampler and publish the updated
 `readyAttention` to every subscriber. They do not change the selected session,
 workspace layout, theme, or terminal input.
