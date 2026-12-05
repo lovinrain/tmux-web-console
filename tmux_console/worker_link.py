@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
-from .scrollback import ScrollbackRecorder, ScrollbackStore, session_identity
+from .scrollback import ScrollbackRecorder, session_identity
 from .session_registry import SessionRegistry
 from .tmux import TmuxClient, TmuxSessionIdentityChangedError
 
 
 async def resolve_worker_terminal(
     tmux: TmuxClient, registry: SessionRegistry, recorder: ScrollbackRecorder,
-    scrollback: ScrollbackStore, identity: dict[str, Any], *, history_id: str | None = None,
+    read_scrollback: Callable[..., Awaitable[dict[str, Any]]],
+    identity: dict[str, Any], *, history_id: str | None = None,
 ) -> dict[str, Any]:
     expected = tuple(identity[field] for field in (
         "session_id", "session_created", "server_started", "server_pid",
@@ -48,7 +50,7 @@ async def resolve_worker_terminal(
             raise TmuxSessionIdentityChangedError("worker pane changed during capture; refresh the view")
     # The archived pane PID is checked even after session/pane removal or respawn.
     # An arbitrary first pane in the same history record is never a fallback.
-    history = scrollback.read(history_id, part="recent", pane_identity=pane_identity)
+    history = await read_scrollback(history_id, part="recent", pane_identity=pane_identity)
     return {"state": state, "session": display_name,
             "historyId": history_id, "text": "\n".join(history["lines"]),
             "limited": history["limited"], "capturedAt": history["capturedAt"]}

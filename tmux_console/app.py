@@ -13,6 +13,7 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import SplitResult, quote, urlsplit
@@ -41,6 +42,7 @@ from .auth_views import (
     render_auth_mode_page,
     render_login_page,
 )
+from .blocking_work import BlockingWork, BlockingWorkUnavailable
 from .callback_auth import CallbackTokenVerifier, callback_token_allows
 from .callback_groups import (
     MAX_CALLBACK_GROUP_MEMBERS,
@@ -117,6 +119,7 @@ from .file_browser import (
 )
 from .fold_recovery import register_fold_recovery_routes
 from .history import SnapshotStore
+from .history_worker import HistoryWorker, scrollback_work, submitted_work
 from .host_metrics import (
     HOST_METRIC_RANGES,
     HostMetricsSampler,
@@ -137,6 +140,7 @@ from .launch_requests import (
     LaunchRequestUncertainError,
     validate_request_id,
 )
+from .local_diagnostics import local_diagnostics
 from .messages import (
     MessageNotFoundError,
     SessionMessageStore,
@@ -282,6 +286,8 @@ LAUNCH_REQUESTS_KEY = web.AppKey("launch_requests", LaunchRequestStore)
 LAUNCH_REQUEST_LOCK_KEY = web.AppKey("launch_request_lock", asyncio.Lock)
 AUTH_COOKIE_SECURE_KEY = web.AppKey("auth_cookie_secure", bool)
 LOGIN_SEMAPHORE_KEY = web.AppKey("login_semaphore", asyncio.Semaphore)
+AUTH_WORK_KEY = web.AppKey("auth_work", BlockingWork)
+CONTROL_AUTH_WORK_KEY = web.AppKey("control_auth_work", BlockingWork)
 FILE_ARCHIVE_SEMAPHORE_KEY = web.AppKey(
     "file_archive_semaphore",
     asyncio.Semaphore,
@@ -312,6 +318,7 @@ SESSION_STREAM_HEARTBEAT_SECONDS = 15.0
 CALLBACK_STREAM_HEARTBEAT_SECONDS = 15.0
 WORKSPACE_STREAM_HEARTBEAT_SECONDS = 15.0
 SESSION_INVENTORY_TIMEOUT_SECONDS = 8.0
+INVENTORY_REFERENCES_TIMEOUT_SECONDS = 1.0
 SERVER_SHUTDOWN_TIMEOUT_SECONDS = 3.0
 SAFE_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 DEFAULT_ORIGIN_PORTS = {"http": 80, "https": 443}
@@ -426,11 +433,21 @@ class SessionSnapshotBuilder:
         revision = lock.revision if lock is not None else 0
         items = await self._tmux.list_sessions()
         states = await self._agent_states.detect_sessions(self._tmux, items)
-        references = (
-            await self._agent_references.detect_sessions(items)
-            if self._agent_references is not None
-            else {}
-        )
+        references: dict[str, AgentReference] = {}
+        if self._agent_references is not None:
+            if recover_references:
+                references = await self._agent_references.detect_sessions(items)
+            else:
+                # Conversation discovery augments the inventory. A wedged
+                # worker must not spend the control probe's time budget.
+                try:
+                    async with asyncio.timeout(INVENTORY_REFERENCES_TIMEOUT_SECONDS):
+                        references = await self._agent_references.detect_sessions(items)
+                except (TimeoutError, BlockingWorkUnavailable):
+                    references = {
+                        item.name: AgentReference(classify_agent_type(item.active_pane), None)
+                        for item in items
+                    }
         recovered = (await self._agent_recovery.recover_sessions(items)
                      if recover_references and self._agent_recovery is not None else {})
         reconcile = lock is None or lock.unchanged(revision)
@@ -1088,12 +1105,12 @@ async def authentication_middleware(
         authenticated = (
             len(authorization_values) == 1
             and verifier is not None
-            and await asyncio.to_thread(verifier.verify, authorization_values[0])
+            and await request.app[CONTROL_AUTH_WORK_KEY].run(verifier.verify, authorization_values[0])
         )
         control_authenticated = (
             len(authorization_values) == 1
             and control_verifier is not None
-            and await asyncio.to_thread(control_verifier.verify, authorization_values[0])
+            and await request.app[CONTROL_AUTH_WORK_KEY].run(control_verifier.verify, authorization_values[0])
         )
         if authenticated and control_authenticated:
             # Rotation must not silently turn a callback-only secret into a
@@ -1151,7 +1168,7 @@ async def authentication_middleware(
         return await handler(request)
     if mode is AuthMode.BASIC:
         authorization_values = request.headers.getall("Authorization", [])
-        authenticated = len(authorization_values) == 1 and await asyncio.to_thread(
+        authenticated = len(authorization_values) == 1 and await request.app[AUTH_WORK_KEY].run(
             request.app[BASIC_AUTH_KEY].verify,
             authorization_values[0],
         )
@@ -1176,7 +1193,10 @@ async def authentication_middleware(
     prefix = request.app[BASE_PATH_KEY]
     secure = request.app[AUTH_COOKIE_SECURE_KEY]
     cookie_value = request.cookies.get(AUTH_COOKIE_NAME)
-    device = await asyncio.to_thread(store.authenticate_cookie, cookie_value)
+    device = (
+        await request.app[AUTH_WORK_KEY].run(store.authenticate_cookie, cookie_value)
+        if cookie_value is not None else None
+    )
     if device is not None and cookie_value is not None:
         request[AUTH_DEVICE_REQUEST_KEY] = device
         request[AUTH_COOKIE_VALUE_REQUEST_KEY] = cookie_value
@@ -1277,6 +1297,8 @@ def create_app(
     agent_transcripts: AgentTranscriptReader | None = None,
     clipboard: ClipboardUploader | None = None,
     work_links: WorkLinkStore | None = None,
+    isolated_history: bool = False,
+    diagnostics_directory: Path | None = None,
 ) -> web.Application:
     app = web.Application(
         client_max_size=MAX_INPUT_BYTES,
@@ -1333,6 +1355,13 @@ def create_app(
         else auth_cookie_secure
     )
     app[LOGIN_SEMAPHORE_KEY] = asyncio.Semaphore(1)
+    app[AUTH_WORK_KEY] = BlockingWork("browser-auth", capacity=4, timeout=1.5)
+    app[CONTROL_AUTH_WORK_KEY] = BlockingWork("token-auth", capacity=4, timeout=1.5)
+    login_work = BlockingWork("login", capacity=1, timeout=3.0)
+    io_work = BlockingWork("local-io", capacity=8, timeout=15.0)
+    archive_worker = HistoryWorker("archive", timeout=12.0) if isolated_history else None
+    transcript_worker = HistoryWorker("transcript") if isolated_history and agent_transcripts is None else None
+    run_transcript = transcript_worker.run if transcript_worker is not None else io_work.run
     app[FILE_ARCHIVE_SEMAPHORE_KEY] = asyncio.Semaphore(1)
     app[TMUX_KEY] = tmux or TmuxClient()
     app[SNAPSHOTS_KEY] = snapshots or SnapshotStore()
@@ -1354,7 +1383,7 @@ def create_app(
         raise ValueError("provide attachments or uploads, not both")
     app[ATTACHMENTS_KEY] = attachments or uploads or AttachmentStore()
     app[AGENT_STATES_KEY] = agent_states or AgentStateDetector()
-    app[HOST_METRICS_KEY] = host_metrics or HostMetricsSampler()
+    app[HOST_METRICS_KEY] = host_metrics or HostMetricsSampler(run_blocking=io_work.run)
     app[SESSION_REGISTRY_KEY] = session_registry or SessionRegistry()
     app[WORK_LINKS_KEY] = work_links or WorkLinkStore(default_work_links_path(app[SESSION_REGISTRY_KEY].path))
     app[NOTE_CAPTURES_KEY] = create_note_capture_service(app[SESSION_REGISTRY_KEY].path, app[WORKSPACES_KEY])
@@ -1364,22 +1393,42 @@ def create_app(
     )).expanduser()
     app[LAUNCH_REQUESTS_KEY] = LaunchRequestStore(launch_requests_path)
     app[LAUNCH_REQUEST_LOCK_KEY] = asyncio.Lock()
-    app[SUBMITTED_MESSAGES_KEY] = submitted_messages or SubmittedMessageStore(
-        default_submitted_messages_path(app[SESSION_REGISTRY_KEY].path)
-    )
-    app[SCROLLBACK_KEY] = scrollback or ScrollbackStore(
-        default_scrollback_path(app[SESSION_REGISTRY_KEY].path)
-    )
+    submitted_path = default_submitted_messages_path(app[SESSION_REGISTRY_KEY].path)
+    scrollback_path = default_scrollback_path(app[SESSION_REGISTRY_KEY].path)
+    if archive_worker is None:
+        submitted_messages = submitted_messages or SubmittedMessageStore(submitted_path)
+        scrollback = scrollback or ScrollbackStore(scrollback_path)
+    if submitted_messages is not None:
+        app[SUBMITTED_MESSAGES_KEY] = submitted_messages
+    if scrollback is not None:
+        app[SCROLLBACK_KEY] = scrollback
+
+    async def submitted_operation(method: str, *args: Any, **kwargs: Any) -> Any:
+        if submitted_messages is not None:
+            return await io_work.run(getattr(submitted_messages, method), *args, **kwargs)
+        assert archive_worker is not None
+        return await archive_worker.run(submitted_work, submitted_path, method, *args, **kwargs)
+
+    async def scrollback_operation(method: str, *args: Any, **kwargs: Any) -> Any:
+        if scrollback is not None:
+            return await io_work.run(getattr(scrollback, method), *args, **kwargs)
+        assert archive_worker is not None
+        return await archive_worker.run(scrollback_work, scrollback_path, method, *args, **kwargs)
+
     app[SCROLLBACK_RECORDER_KEY] = ScrollbackRecorder(
-        app[TMUX_KEY], app[SESSION_REGISTRY_KEY], app[SCROLLBACK_KEY],
+        app[TMUX_KEY], app[SESSION_REGISTRY_KEY], scrollback,
+        save=partial(scrollback_operation, "save"),
     )
     history_capture_wake = asyncio.Event()
     app[AGENT_TRANSCRIPTS_KEY] = agent_transcripts or AgentTranscriptReader()
     app[AGENT_REFERENCES_KEY] = agent_references or AgentReferenceDetector(
         tmux=app[TMUX_KEY], native_roots=app[AGENT_TRANSCRIPTS_KEY].roots,
+        run_blocking=run_transcript,
     )
-    app[CLIPBOARD_KEY] = clipboard or ClipboardUploader()
-    app[AGENT_RECOVERY_KEY] = AgentReferenceRecovery(app[TMUX_KEY], app[AGENT_TRANSCRIPTS_KEY])
+    app[CLIPBOARD_KEY] = clipboard or ClipboardUploader(run_blocking=io_work.run)
+    app[AGENT_RECOVERY_KEY] = AgentReferenceRecovery(
+        app[TMUX_KEY], app[AGENT_TRANSCRIPTS_KEY], run_blocking=run_transcript,
+    )
     app[TRANSCRIPT_READ_LIMIT_KEY] = asyncio.Semaphore(3)
     app[SESSION_RENAME_LOCK_KEY] = SessionMutationLock()
 
@@ -1402,7 +1451,8 @@ def create_app(
         )
         try:
             await asyncio.wait_for(app[SCROLLBACK_RECORDER_KEY].sample([target], force=True), 3)
-        except (TimeoutError, TmuxError, SessionRegistryUnavailable, ScrollbackStoreUnavailable):
+        except (TimeoutError, TmuxError, SessionRegistryUnavailable, ScrollbackStoreUnavailable,
+                BlockingWorkUnavailable):
             LOGGER.warning("Unable to save final pane output before session termination")
         try:
             await app[TMUX_KEY].terminate_session(
@@ -1642,26 +1692,28 @@ def create_app(
                                     await application[SESSION_COMPLETION_KEY].check(live)
                 except SessionControlBusy:
                     pass
-                except (TimeoutError, TmuxError, SessionRegistryUnavailable, WorkspaceStoreUnavailable):
+                except (TimeoutError, TmuxError, SessionRegistryUnavailable, WorkspaceStoreUnavailable,
+                        BlockingWorkUnavailable):
                     LOGGER.warning("Unable to maintain session history and completion actions")
                 if live is not None:
                     try:
-                        await asyncio.to_thread(application[NOTE_CAPTURES_KEY].maintain, live)
-                    except (OSError, ValueError, sqlite3.Error):
+                        await io_work.run(application[NOTE_CAPTURES_KEY].maintain, live)
+                    except (OSError, ValueError, sqlite3.Error, BlockingWorkUnavailable):
                         LOGGER.warning("Unable to maintain note capture storage")
                     try:
                         await application[SCROLLBACK_RECORDER_KEY].sample(live)
-                    except (TmuxError, SessionRegistryUnavailable, ScrollbackStoreUnavailable):
+                    except (TmuxError, SessionRegistryUnavailable, ScrollbackStoreUnavailable,
+                            BlockingWorkUnavailable):
                         LOGGER.warning("Unable to capture saved scrollback")
                 try:
                     known = application[SESSION_REGISTRY_KEY].list_agent_references()
-                    await asyncio.to_thread(application[SUBMITTED_MESSAGES_KEY].sync, known)
+                    await submitted_operation("sync", known)
                     if native_references:
-                        await asyncio.to_thread(
-                            application[SUBMITTED_MESSAGES_KEY].sync_native,
+                        await submitted_operation(
+                            "sync_native",
                             native_references, application[AGENT_TRANSCRIPTS_KEY],
                         )
-                except (SessionRegistryUnavailable, SubmittedMessageStoreUnavailable):
+                except (SessionRegistryUnavailable, SubmittedMessageStoreUnavailable, BlockingWorkUnavailable):
                     LOGGER.warning("Unable to archive submitted messages")
 
         task = asyncio.create_task(monitor(), name="muxdeck-history-monitor")
@@ -1669,13 +1721,46 @@ def create_app(
             yield
         finally:
             task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-            await asyncio.to_thread(application[SUBMITTED_MESSAGES_KEY].close)
-            await asyncio.to_thread(application[SCROLLBACK_KEY].close)
-            await asyncio.to_thread(application[NOTE_CAPTURES_KEY].store.close)
+            try:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            finally:
+                await asyncio.gather(*(
+                    worker.close() for worker in (archive_worker, transcript_worker) if worker is not None
+                ))
+                for store in (submitted_messages, scrollback, application[NOTE_CAPTURES_KEY].store):
+                    if store is not None:
+                        with contextlib.suppress(TimeoutError, BlockingWorkUnavailable):
+                            async with asyncio.timeout(0.5):
+                                await io_work.run(store.close)
+                for pool in (application[AUTH_WORK_KEY], application[CONTROL_AUTH_WORK_KEY], login_work, io_work):
+                    pool.close()
 
     app.cleanup_ctx.append(submitted_message_lifecycle)
+
+    def diagnostics_payload() -> dict[str, Any]:
+        return {
+            "mutationLock": app[SESSION_RENAME_LOCK_KEY].diagnostics(),
+            "tasks": [
+                {"name": task.get_name(), "stack": task_stack(task)}
+                for task in sorted(asyncio.all_tasks(), key=lambda task: task.get_name())
+            ],
+            "workers": {
+                "browserAuth": app[AUTH_WORK_KEY].diagnostics(),
+                "tokenAuth": app[CONTROL_AUTH_WORK_KEY].diagnostics(),
+                "login": login_work.diagnostics(),
+                "localIO": io_work.diagnostics(),
+                **({"archive": archive_worker.diagnostics()} if archive_worker else {}),
+                **({"transcript": transcript_worker.diagnostics()} if transcript_worker else {}),
+            },
+        }
+
+    if diagnostics_directory is not None:
+        async def diagnostics_lifecycle(_: web.Application) -> AsyncIterator[None]:
+            async with local_diagnostics(diagnostics_directory, diagnostics_payload):
+                yield
+
+        app.cleanup_ctx.append(diagnostics_lifecycle)
 
     def auth_html_response(document: str, *, status: int = 200) -> web.Response:
         response = web.Response(text=document, content_type="text/html", status=status)
@@ -1700,8 +1785,8 @@ def create_app(
             callback_verifier = app.get(CALLBACK_TOKEN_KEY)
             return (
                 verifier is not None
-                and await asyncio.to_thread(verifier.verify, control_authorization)
-                and not (callback_verifier is not None and await asyncio.to_thread(
+                and await app[CONTROL_AUTH_WORK_KEY].run(verifier.verify, control_authorization)
+                and not (callback_verifier is not None and await app[CONTROL_AUTH_WORK_KEY].run(
                     callback_verifier.verify, control_authorization
                 ))
             )
@@ -1714,7 +1799,7 @@ def create_app(
         if not isinstance(cookie_value, str):
             return False
         return (
-            await asyncio.to_thread(store.authenticate_cookie, cookie_value)
+            await app[AUTH_WORK_KEY].run(store.authenticate_cookie, cookie_value)
         ) is not None
 
     async def create_remembered_device(
@@ -1723,15 +1808,17 @@ def create_app(
         store = auth_store()
         if store is None:
             return None
+        if app[LOGIN_SEMAPHORE_KEY].locked():
+            raise BlockingWorkUnavailable("login workers are busy")
         async with app[LOGIN_SEMAPHORE_KEY]:
-            valid = await asyncio.to_thread(
+            valid = await login_work.run(
                 store.verify_credentials, username, password
             )
             if not valid:
                 await asyncio.sleep(0.45)
                 return None
             label = describe_browser(request.headers.get("User-Agent"))
-            return await asyncio.to_thread(store.issue_device, label)
+            return await login_work.run(store.issue_device, label)
 
     async def login_page(request: web.Request) -> web.StreamResponse:
         if app[AUTH_MODE_KEY] is not AuthMode.SERVER:
@@ -1909,7 +1996,7 @@ def create_app(
             raise web.HTTPNotFound()
         device_id = request.match_info["device_id"]
         try:
-            await asyncio.to_thread(store.revoke_device, device_id)
+            await login_work.run(store.revoke_device, device_id)
         except AuthPersistenceError:
             return web.Response(
                 text="Unable to revoke the remembered browser because authentication storage is unavailable.",
@@ -1933,7 +2020,7 @@ def create_app(
         if store is None or current is None:
             raise web.HTTPNotFound()
         try:
-            await asyncio.to_thread(store.revoke_device, current.id)
+            await login_work.run(store.revoke_device, current.id)
         except AuthPersistenceError:
             return json_error("authentication storage is unavailable", 503)
         response = _see_other(f"{prefix}/login")
@@ -1953,7 +2040,7 @@ def create_app(
         if store is None or current is None:
             return json_error("authentication required", 401)
         try:
-            await asyncio.to_thread(store.revoke_device, current.id)
+            await login_work.run(store.revoke_device, current.id)
         except AuthPersistenceError:
             return json_error("authentication storage is unavailable", 503)
         response = web.json_response({"authenticated": False})
@@ -1978,13 +2065,7 @@ def create_app(
         return web.json_response({"ok": True, "sessions": len(sessions)})
 
     async def session_control_diagnostics(_: web.Request) -> web.Response:
-        return web.json_response({
-            "mutationLock": app[SESSION_RENAME_LOCK_KEY].diagnostics(),
-            "tasks": [
-                {"name": task.get_name(), "stack": task_stack(task)}
-                for task in sorted(asyncio.all_tasks(), key=lambda task: task.get_name())
-            ],
-        }, headers={"Cache-Control": "no-store"})
+        return web.json_response(diagnostics_payload(), headers={"Cache-Control": "no-store"})
 
     async def api_capabilities(_: web.Request) -> web.Response:
         try:
@@ -2362,7 +2443,7 @@ def create_app(
             async with app[SESSION_RENAME_LOCK_KEY], session_verification():
                 result = await resolve_worker_terminal(
                     app[TMUX_KEY], app[SESSION_REGISTRY_KEY], app[SCROLLBACK_RECORDER_KEY],
-                    app[SCROLLBACK_KEY], identity, history_id=request.query.get("historyId"),
+                    partial(scrollback_operation, "read"), identity, history_id=request.query.get("historyId"),
                 )
             result.update({"runId": request.query.get("runId"),
                            "providerExecutionId": request.query.get("providerExecutionId")})
@@ -2900,7 +2981,7 @@ def create_app(
             body.extend(chunk)
 
         try:
-            uploaded = await asyncio.to_thread(
+            uploaded = await io_work.run(
                 app[ATTACHMENTS_KEY].save,
                 session_name,
                 filename,
@@ -2984,7 +3065,7 @@ def create_app(
         # identity above still proves the caller is looking at a live pane while
         # the configured boundary is what confines the request.
         try:
-            resolved_root = await asyncio.to_thread(
+            resolved_root = await io_work.run(
                 resolve_browse_root,
                 requested_root,
                 app[FILE_BROWSER_ROOT_KEY],
@@ -3011,7 +3092,7 @@ def create_app(
         operation: Callable[[str, str], object],
     ) -> object | web.Response:
         try:
-            return await asyncio.to_thread(operation, root_path, relative_path)
+            return await io_work.run(operation, root_path, relative_path)
         except FileBrowserDestinationExistsError as error:
             return json_error(str(error), 409)
         except FileBrowserDirectoryNotEmptyError as error:
@@ -4167,7 +4248,7 @@ def create_app(
                     next_heartbeat = now + SESSION_STREAM_HEARTBEAT_SECONDS
         except asyncio.CancelledError:
             raise
-        except ConnectionError:
+        except (ConnectionError, BlockingWorkUnavailable):
             LOGGER.debug("Session stream client disconnected")
         finally:
             await app[SESSION_STREAM_BROKER_KEY].unsubscribe(queue)
@@ -4228,7 +4309,7 @@ def create_app(
                     next_heartbeat = now + CALLBACK_STREAM_HEARTBEAT_SECONDS
         except asyncio.CancelledError:
             raise
-        except ConnectionError:
+        except (ConnectionError, BlockingWorkUnavailable):
             LOGGER.debug("Callback stream client disconnected")
         finally:
             await broker.unsubscribe(queue)
@@ -5906,7 +5987,7 @@ def create_app(
                     next_heartbeat = now + WORKSPACE_STREAM_HEARTBEAT_SECONDS
         except asyncio.CancelledError:
             raise
-        except ConnectionError:
+        except (ConnectionError, BlockingWorkUnavailable):
             LOGGER.debug("Workspace stream client disconnected")
         finally:
             await broker.unsubscribe(workspace_id, queue)
@@ -6231,10 +6312,10 @@ def create_app(
                 app[SESSION_REGISTRY_KEY].get_history(history_id)
             agents = app[SESSION_REGISTRY_KEY].list_session_agents(history_id)
             known = app[SESSION_REGISTRY_KEY].list_agent_references()
-            await asyncio.to_thread(app[SUBMITTED_MESSAGES_KEY].sync, known)
-            await asyncio.to_thread(app[SUBMITTED_MESSAGES_KEY].sync_native, agents, app[AGENT_TRANSCRIPTS_KEY])
-            result = await asyncio.to_thread(
-                app[SUBMITTED_MESSAGES_KEY].list_messages, agents,
+            await submitted_operation("sync", known)
+            await submitted_operation("sync_native", agents, app[AGENT_TRANSCRIPTS_KEY])
+            result = await submitted_operation(
+                "list_messages", agents,
                 before=before, query=query, limit=limit,
             )
             return web.json_response(result, headers={"Cache-Control": "no-store"})
@@ -6300,7 +6381,7 @@ def create_app(
                 app[SESSION_REGISTRY_KEY].get_history(history_id)
                 agents = app[SESSION_REGISTRY_KEY].list_session_agents(history_id)
             async with app[TRANSCRIPT_READ_LIMIT_KEY]:
-                result = await asyncio.to_thread(
+                result = await run_transcript(
                     app[AGENT_TRANSCRIPTS_KEY].read, agents,
                     selected=request.query.get("source"), cursor=request.query.get("cursor"), limit=limit,
                     view=request.query.get("view", "all"),
@@ -6341,8 +6422,8 @@ def create_app(
                 )
             else:
                 app[SESSION_REGISTRY_KEY].get_history(history_id)
-            result = await asyncio.to_thread(
-                app[SCROLLBACK_KEY].read, history_id, part=part,
+            result = await scrollback_operation(
+                "read", history_id, part=part,
                 record_id=request.query.get("pane"), pane=pane,
             )
             return web.json_response(result, headers={"Cache-Control": "no-store"})
@@ -6509,12 +6590,22 @@ def create_app(
         async def close_when_auth_is_revoked() -> None:
             while not websocket.closed:
                 await asyncio.sleep(1)
-                if not await request_auth_still_valid(request):
+                try:
+                    valid = await request_auth_still_valid(request)
+                except BlockingWorkUnavailable:
+                    await close_for_unavailable_auth()
+                    return
+                if not valid:
                     await websocket.close(
                         code=4003,
                         message=b"Remembered browser access was revoked",
                     )
                     return
+
+        async def close_for_unavailable_auth() -> None:
+            with contextlib.suppress(ConnectionError, TimeoutError):
+                async with asyncio.timeout(1):
+                    await websocket.close(code=1013, message=b"Authentication temporarily unavailable", drain=False)
 
         sender = asyncio.create_task(send_output())
         auth_monitor = (
@@ -6708,6 +6799,8 @@ def create_app(
                                 break
                 elif message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
                     break
+        except BlockingWorkUnavailable:
+            await close_for_unavailable_auth()
         finally:
             app[WORKSPACE_VIEWS_KEY].detach(view_token)
             try:
@@ -6765,14 +6858,14 @@ def create_app(
     register_work_link_routes(app, prefix, app[WORK_LINKS_KEY], app[TMUX_KEY],
                               app[SESSION_REGISTRY_KEY], app[SESSION_RENAME_LOCK_KEY])
     register_note_capture_routes(app, prefix, app[NOTE_CAPTURES_KEY],
-                                 app[TMUX_KEY], app[SESSION_RENAME_LOCK_KEY])
+                                 app[TMUX_KEY], app[SESSION_RENAME_LOCK_KEY], run_blocking=io_work.run)
     register_fold_recovery_routes(
         app, prefix, tmux=app[TMUX_KEY], registry=app[SESSION_REGISTRY_KEY],
         workspaces=app[WORKSPACES_KEY], references=app[AGENT_REFERENCES_KEY],
         reference_recovery=app[AGENT_RECOVERY_KEY], transcripts=app[AGENT_TRANSCRIPTS_KEY],
         titles=app[TITLES_KEY], scrollback=app[SCROLLBACK_RECORDER_KEY],
         session_lock=app[SESSION_RENAME_LOCK_KEY], record_created=record_created_session,
-        notify_sessions=app[SESSION_STREAM_BROKER_KEY].notify_change,
+        notify_sessions=app[SESSION_STREAM_BROKER_KEY].notify_change, run_blocking=run_transcript,
     )
     app.router.add_get(f"{prefix}/api/capabilities", api_capabilities)
     app.router.add_get(f"{prefix}/api/host-metrics", host_metrics_snapshot)
@@ -7106,8 +7199,10 @@ def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
     host = os.environ.get("MUXDECK_HOST", "127.0.0.1")
     port = parse_int(os.environ.get("MUXDECK_PORT"), 7683)
+    diagnostics = os.environ.get("MUXDECK_DIAGNOSTICS_DIR")
     web.run_app(
-        create_app(), host=host, port=port, print=LOGGER.info,
+        create_app(isolated_history=True, diagnostics_directory=Path(diagnostics) if diagnostics else None),
+        host=host, port=port, print=LOGGER.info,
         shutdown_timeout=SERVER_SHUTDOWN_TIMEOUT_SECONDS,
     )
 

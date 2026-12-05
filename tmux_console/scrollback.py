@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -214,10 +215,14 @@ def _pane_identity(session: Session, pane: Pane) -> tuple[str, str, int]:
 
 
 class ScrollbackRecorder:
-    def __init__(self, tmux: TmuxClient, registry: SessionRegistry, store: ScrollbackStore) -> None:
+    def __init__(
+        self, tmux: TmuxClient, registry: SessionRegistry, store: ScrollbackStore | None,
+        *, save: Callable[..., Awaitable[bool | None]] | None = None,
+    ) -> None:
         self.tmux = tmux
         self.registry = registry
         self.store = store
+        self._save = save
         self._last: OrderedDict[tuple[str, str, int], tuple[tuple[Any, ...], float, bool]] = OrderedDict()
         self._lock = asyncio.Lock()
         self._limit = asyncio.Semaphore(3)
@@ -268,10 +273,16 @@ class ScrollbackRecorder:
                 if key not in live:
                     continue
                 history_id = self.registry.observe_history(session)
-                sealed = await asyncio.to_thread(
-                    self.store.save, history_id, session, pane, opening, recent,
-                    beginning_limited=opening_limited, recent_limited=recent_limited,
-                )
+                arguments = (history_id, session, pane, opening, recent)
+                if self._save is not None:
+                    sealed = await self._save(
+                        *arguments, beginning_limited=opening_limited, recent_limited=recent_limited,
+                    )
+                else:
+                    assert self.store is not None
+                    sealed = await asyncio.to_thread(
+                        self.store.save, *arguments, beginning_limited=opening_limited, recent_limited=recent_limited,
+                    )
                 if sealed is not None:
                     self._last[key] = (signature, now, sealed)
                     self._last.move_to_end(key)

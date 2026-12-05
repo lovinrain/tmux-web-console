@@ -57,11 +57,25 @@ both units and trial them against a disposable service and tmux socket before
 enabling production. The audit log, notices, restart ledger, and per-PID
 captures are private under `/var/lib/muxdeck-watchdog/`.
 
+The `deploy/muxdeck-control-diagnostics.conf` drop-in gives Muxdeck a private
+systemd runtime directory for the task socket and Python stack dumps. The
+watchdog uses a pidfd to request a dump after matching the published PID, boot
+ID and process start time. Its capture includes the task and worker queues when
+the socket responds. The timeout also covers builds that still use the basic
+`/proc` and journal capture.
+
 Two restart attempts fit in any rolling hour. A further confirmed failure
 captures evidence, sends one cap notice, and suspends the watchdog pending
 owner review. Disable the production timer with
 `systemctl disable --now muxdeck-watchdog.timer`. Keep the incident capture and
 restart ledger when reviewing or rearming a suspended watchdog.
+
+Production Muxdeck reserves separate capacity for browser authentication,
+bearer verification and login. An overloaded or expired verification returns
+HTTP 503. Native transcripts, submitted messages and saved scrollback run in
+supervised subprocesses. Restarting a stuck worker keeps the live SQLite
+stores in place. Refresh a timed-out write's outcome before making another
+write decision.
 
 ## The hierarchy and its meaning
 

@@ -10,6 +10,7 @@ import json
 import os
 import re
 import signal
+import socket
 import stat
 import subprocess
 import tempfile
@@ -29,6 +30,7 @@ RESTARTS_PER_HOUR = 2
 PROC = Path("/proc")
 BOOT_ID = (PROC / "sys/kernel/random/boot_id").read_text().strip()
 SYSTEMCTL = "/usr/bin/systemctl"
+DIAGNOSTICS = Path("/run/muxdeck-control")
 
 
 class ProbeFailed(Exception):
@@ -181,6 +183,8 @@ def capture(service, target, destination):
                         fields[name] = f"unavailable ({error.errno})"
                 threads[task.name] = fields
             (destination / "threads.json").write_text(json.dumps(threads, indent=2) + "\n")
+            if service == "muxdeck.service":
+                capture_registered_diagnostics(target, destination)
             with (destination / "journal.txt").open("xb") as out, contextlib.suppress(subprocess.TimeoutExpired):
                 subprocess.run(
                     ["/usr/bin/journalctl", "--unit", service, "--since", "-15 minutes",
@@ -189,6 +193,42 @@ def capture(service, target, destination):
                 )
     except (OSError, CheckError, TimeoutError) as error:
         (destination / "capture-status.txt").write_text(f"Partial capture ({type(error).__name__})\n")
+
+
+def capture_registered_diagnostics(target, destination):
+    """Signal only a matching build that explicitly published its installed handler."""
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        return
+    pid = target["pid"]
+    try:
+        if json.loads((DIAGNOSTICS / "diagnostics.json").read_text()) != target:
+            return
+        descriptor = os.pidfd_open(pid)
+        try:
+            if process_start_ticks(pid) != target["startTicks"]:
+                return
+            threads = DIAGNOSTICS / f"threads-{pid}.log"
+            offset = threads.stat().st_size
+            signal.pidfd_send_signal(descriptor, signal.SIGUSR1)
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(0.25)
+                try:
+                    client.connect(str(DIAGNOSTICS / f"tasks-{pid}.sock"))
+                    with client.makefile("rb") as source:
+                        (destination / "tasks.json").write_bytes(source.read(1024 * 1024))
+                except OSError:
+                    pass
+            for _ in range(5):
+                if threads.stat().st_size > offset:
+                    break
+                time.sleep(0.05)
+            with threads.open("rb") as source:
+                source.seek(offset)
+                (destination / "python-stacks.txt").write_bytes(source.read(1024 * 1024))
+        finally:
+            os.close(descriptor)
+    except (OSError, ValueError, CheckError):
+        pass
 
 
 def restart_attempt():

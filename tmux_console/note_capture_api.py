@@ -118,6 +118,7 @@ def create_note_capture_service(registry_path: Path, workspaces: WorkspaceStore)
 def register_note_capture_routes(
     app: web.Application, prefix: str, service: NoteCaptureService,
     tmux: TmuxClient, session_lock: asyncio.Lock,
+    *, run_blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread,
 ) -> None:
     store = service.store
     ocr_lock = asyncio.Semaphore(1)
@@ -125,7 +126,7 @@ def register_note_capture_routes(
 
     async def refresh(*, force: bool = False) -> None:
         live = await tmux.list_sessions()
-        await asyncio.to_thread(service.maintain, live, force=force)
+        await run_blocking(service.maintain, live, force=force)
 
     async def payload(request: web.Request) -> dict[str, Any]:
         value = await request.json()
@@ -140,14 +141,14 @@ def register_note_capture_routes(
         scope, target, page_id = (request.query.get(key, "") for key in ("scope", "target", "pageId"))
         service.validate_page(scope, target, page_id)
         await refresh()
-        captures = await asyncio.to_thread(store.list, scope, target, page_id)
+        captures = await run_blocking(store.list, scope, target, page_id)
         return web.json_response({"captures": captures})
 
     @_errors
     async def storage(request: web.Request) -> web.Response:
         await refresh()
-        summary = await asyncio.to_thread(store.summary)
-        captures = await asyncio.to_thread(store.list)
+        summary = await run_blocking(store.summary)
+        captures = await run_blocking(store.list)
         images = sorted((item for item in captures if item["imageBytes"]),
                         key=lambda item: (-item["imageBytes"], item["id"]))[:200]
         return web.json_response({"summary": summary,
@@ -191,7 +192,7 @@ def register_note_capture_routes(
                 target_identity = (await tmux.get_session(value["target"])).identity
         # Storage uses the validated source/target identities. Maintenance
         # reconciles names and page removals, including during image writes.
-        capture = await asyncio.to_thread(
+        capture = await run_blocking(
             store.create, identifier=value["id"], scope=value["scope"], target=value["target"],
             page_id=value["pageId"], source=source, target_identity=target_identity,
             text=value.get("text", ""), image=image,
@@ -209,20 +210,20 @@ def register_note_capture_routes(
                 raise ValueError("moving requires scope, target and pageId")
             service.validate_page(value["scope"], value["target"], value["pageId"])
             value["targetIdentity"] = (await tmux.get_session(value["target"])).identity if value["scope"] == "session" else ""
-        result = await asyncio.to_thread(store.update, request.match_info["capture_id"], revision, **value)
+        result = await run_blocking(store.update, request.match_info["capture_id"], revision, **value)
         return web.json_response({"capture": result})
 
     @_errors
     async def delete(request: web.Request) -> web.Response:
         if set(request.query) - {"imageOnly"} or request.query.get("imageOnly", "false") not in {"true", "false"}:
             raise ValueError("invalid capture deletion query")
-        freed = await asyncio.to_thread(store.delete, request.match_info["capture_id"],
+        freed = await run_blocking(store.delete, request.match_info["capture_id"],
                                         image_only=request.query.get("imageOnly") == "true")
         return web.json_response({"freedBytes": freed})
 
     @_errors
     async def image(request: web.Request) -> web.StreamResponse:
-        path = await asyncio.to_thread(store.image_path, request.match_info["capture_id"])
+        path = await run_blocking(store.image_path, request.match_info["capture_id"])
         if set(request.query) - {"thumbnail", "v"}:
             raise ValueError("invalid image query")
         if request.query.get("thumbnail") == "true":
@@ -233,14 +234,14 @@ def register_note_capture_routes(
                     source.save(output, format="PNG")
                     return output.getvalue()
             async with preview_lock:
-                return web.Response(body=await asyncio.to_thread(thumbnail), content_type="image/png")
+                return web.Response(body=await run_blocking(thumbnail), content_type="image/png")
         return web.FileResponse(path, headers={"Content-Type": "image/png",
                                               "Content-Disposition": 'inline; filename="note-capture.png"'})
 
     @_errors
     async def ocr(request: web.Request) -> web.Response:
         async with ocr_lock:
-            path = await asyncio.to_thread(store.image_path, request.match_info["capture_id"])
+            path = await run_blocking(store.image_path, request.match_info["capture_id"])
             executable = shutil.which("tesseract")
             if executable is None:
                 raise NoteCapturesUnavailable("OCR requires the host's tesseract-ocr English package")
@@ -256,7 +257,7 @@ def register_note_capture_routes(
                     raise NoteCapturesUnavailable("OCR could not read this image")
                 return result.stdout.decode("utf-8", "replace")[:200_000].strip()
 
-            text = await asyncio.to_thread(recognize)
+            text = await run_blocking(recognize)
         return web.json_response({"text": text})
 
     @_errors
@@ -266,7 +267,7 @@ def register_note_capture_routes(
         if not isinstance(ids, list) or len(ids) > 200 or not all(isinstance(item, str) for item in ids):
             raise ValueError("ids must be an array of at most 200 capture IDs")
         await refresh(force=True)
-        freed = await asyncio.to_thread(store.delete_ended_images, ids)
+        freed = await run_blocking(store.delete_ended_images, ids)
         return web.json_response({"freedBytes": freed})
 
     base = f"{prefix}/api/note-captures"

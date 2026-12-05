@@ -7,19 +7,22 @@ import re
 import sqlite3
 import stat
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import islice
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from .agent_sources import (
     EXTENDED_TRANSCRIPT_AGENTS,
-    UUID_PATTERN as UUID_PATTERN,
     default_extended_transcript_roots,
     normalize_agent_session_id,
 )
+from .agent_sources import (
+    UUID_PATTERN as UUID_PATTERN,
+)
+from .blocking_work import BlockingWorkUnavailable
 from .opencode_sessions import opencode_session_for_pane
 from .pi_sessions import locate_pi_session, read_pi_session_header
 from .status import AgentType, classify_agent_type
@@ -711,10 +714,12 @@ class AgentReferenceDetector:
         claude_projects_root: Path | None = None,
         native_roots: Mapping[str, Path] | None = None,
         tmux: TmuxClient | None = None,
+        run_blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread,
     ) -> None:
         self._claude_projects_root = claude_projects_root
         self._native_roots = default_extended_transcript_roots() if native_roots is None else native_roots
         self._tmux = tmux
+        self._run_blocking = run_blocking
         self._cache_seconds = cache_seconds
         self._missing_cache_seconds = missing_cache_seconds
         self._limit = asyncio.Semaphore(concurrency)
@@ -731,19 +736,23 @@ class AgentReferenceDetector:
         if not refresh and cached is not None and cached.signature == signature and cached.expires_at > now:
             return cached.reference
         async with self._limit:
-            session_id = await asyncio.to_thread(
-                discover_agent_session_id, pane, agent_type, proc_root=self._proc_root,
-                claude_projects_root=self._claude_projects_root,
-                native_roots=self._native_roots,
-            )
-            pi_root = self._native_roots.get("pi")
-            if session_id is None and agent_type == "pi" and pi_root is not None and self._tmux is not None:
-                try:
-                    screen = await self._tmux.capture_visible(pane.id)
-                except TmuxError:
-                    pass
-                else:
-                    session_id = await asyncio.to_thread(_pi_displayed_session, screen, pi_root, pane.path)
+            try:
+                session_id = await self._run_blocking(
+                    discover_agent_session_id, pane, agent_type, proc_root=self._proc_root,
+                    claude_projects_root=self._claude_projects_root, native_roots=self._native_roots,
+                )
+                pi_root = self._native_roots.get("pi")
+                if session_id is None and agent_type == "pi" and pi_root is not None and self._tmux is not None:
+                    try:
+                        screen = await self._tmux.capture_visible(pane.id)
+                    except TmuxError:
+                        pass
+                    else:
+                        session_id = await self._run_blocking(_pi_displayed_session, screen, pi_root, pane.path)
+            except BlockingWorkUnavailable:
+                if refresh:
+                    raise
+                session_id = cached.reference.session_id if cached and cached.signature == signature else None
         reference = AgentReference(agent_type, session_id)
         ttl = self._cache_seconds if session_id is not None else self._missing_cache_seconds
         self._cache[pane.id] = _CachedReference(signature, now + ttl, reference)

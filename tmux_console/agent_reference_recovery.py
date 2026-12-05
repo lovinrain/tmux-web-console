@@ -5,18 +5,27 @@ import asyncio
 import re
 import shlex
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 from .agent_reference import AgentReference
 from .agent_sources import UUID_PATTERN, normalize_agent_session_id
 from .agent_transcripts import AgentTranscriptReader
 from .status import AgentType
-from .tmux import MAX_PANE_CAPTURE_BYTES, MAX_PANE_CAPTURE_LINES, Pane, Session, TmuxClient, TmuxError
+from .tmux import (
+    MAX_PANE_CAPTURE_BYTES,
+    MAX_PANE_CAPTURE_LINES,
+    Pane,
+    Session,
+    TmuxClient,
+    TmuxError,
+)
 
 MAX_RECOVERED_REFERENCES = 16
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-_RESUME = re.compile(rf"codex resume (?P<id>{UUID_PATTERN.pattern})", re.I)
-_INLINE = re.compile(r"To continue this session, run\s+(.+)", re.I)
+_RESUME = re.compile(rf"codex resume (?P<id>{UUID_PATTERN.pattern})", re.IGNORECASE)
+_INLINE = re.compile(r"To continue this session, run\s+(.+)", re.IGNORECASE)
 
 
 def _native_reconnect_reference(previous: str, line: str) -> AgentReference | None:
@@ -84,9 +93,11 @@ class AgentReferenceRecovery:
     def __init__(
         self, tmux: TmuxClient, transcripts: AgentTranscriptReader,
         *, cache_seconds: float = 60.0, missing_cache_seconds: float = 5.0, concurrency: int = 3,
+        run_blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread,
     ) -> None:
         self._tmux = tmux
         self._transcripts = transcripts
+        self._run_blocking = run_blocking
         self._cache_seconds = cache_seconds
         self._missing_cache_seconds = missing_cache_seconds
         self._limit = asyncio.Semaphore(concurrency)
@@ -120,7 +131,10 @@ class AgentReferenceRecovery:
                     start = max(-pane.history_size, end - rows + 1)
                     capture = await self._tmux.capture_history_slice(pane, start, end)
                     candidates = agent_reconnect_references("\n".join(capture.lines))
-                    accepted = await asyncio.to_thread(self._validate, candidates) if candidates else []
+                    accepted = (
+                        await self._run_blocking(_validate_references, self._transcripts, candidates)
+                        if candidates else []
+                    )
                 except TmuxError:
                     # A vanished pane is routine and must not break inventory.
                     return
@@ -139,14 +153,17 @@ class AgentReferenceRecovery:
                                                   pane.path, pane.dead, pane.alternate_on) in confirmed}
         return results
 
-    def _validate(self, candidates: list[AgentReference]) -> list[AgentReference]:
-        accepted = []
-        for reference in candidates:
-            agent, identifier = reference.agent_type, reference.session_id
-            if agent == "codex" and identifier is not None:
-                valid = self._transcripts.accepts_codex_reference(identifier)
-            else:
-                valid = agent is not None and identifier is not None and self._transcripts.accepts_native_reference(agent, identifier)
-            if valid:
-                accepted.append(reference)
-        return accepted
+
+def _validate_references(
+    transcripts: AgentTranscriptReader, candidates: list[AgentReference],
+) -> list[AgentReference]:
+    accepted = []
+    for reference in candidates:
+        agent, identifier = reference.agent_type, reference.session_id
+        if agent == "codex" and identifier is not None:
+            valid = transcripts.accepts_codex_reference(identifier)
+        else:
+            valid = agent is not None and identifier is not None and transcripts.accepts_native_reference(agent, identifier)
+        if valid:
+            accepted.append(reference)
+    return accepted

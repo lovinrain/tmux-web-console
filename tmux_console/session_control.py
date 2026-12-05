@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from aiohttp import web
 
+from .blocking_work import BlockingWorkUnavailable
 from .tmux import TmuxError
 
 LOGGER = logging.getLogger("muxdeck")
@@ -142,6 +143,11 @@ async def session_control_middleware(
                 "Cache-Control": "no-store", "Retry-After": "5",
                 SESSION_CONTROL_STATUS_HEADER: "busy",
             },
+        )
+    except BlockingWorkUnavailable as error:
+        return web.json_response(
+            {"error": str(error), "code": "worker_unavailable", "retryable": False},
+            status=503, headers={"Cache-Control": "no-store", "Retry-After": "2"},
         )
     finally:
         timer.cancel()

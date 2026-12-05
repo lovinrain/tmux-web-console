@@ -8,10 +8,12 @@ import shutil
 import socket
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .blocking_work import BlockingWorkUnavailable
 
 LOGGER = logging.getLogger("muxdeck.host_metrics")
 HOST_METRIC_RANGES = {
@@ -412,6 +414,7 @@ class HostMetricsSampler:
         request_cache_seconds: float = DEFAULT_REQUEST_CACHE_SECONDS,
         bootstrap_seconds: float = DEFAULT_BOOTSTRAP_SECONDS,
         reader: Callable[[], HostCounters] = read_linux_host_counters,
+        run_blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread,
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -427,6 +430,7 @@ class HostMetricsSampler:
         self._request_cache_seconds = request_cache_seconds
         self._bootstrap_seconds = bootstrap_seconds
         self._reader = reader
+        self._run_blocking = run_blocking
         self._clock = clock
         self._monotonic = monotonic
         capacity = max(2, math.ceil(history_seconds / sample_seconds) + 2)
@@ -441,8 +445,8 @@ class HostMetricsSampler:
 
     async def _sample_once_unlocked(self) -> HostMetricSample | None:
         try:
-            counters = await asyncio.to_thread(self._reader)
-        except (OSError, ValueError) as error:
+            counters = await self._run_blocking(self._reader)
+        except (OSError, ValueError, BlockingWorkUnavailable) as error:
             message = str(error) or type(error).__name__
             if message != self._last_error:
                 LOGGER.warning("Host metrics sampling is unavailable: %s", message)

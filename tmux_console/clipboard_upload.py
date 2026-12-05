@@ -6,7 +6,7 @@ import json
 import mimetypes
 import os
 import stat
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -60,10 +60,12 @@ def prepare_clipboard_file(root_path: str, relative_path: str, *, boundary: Path
         os.close(directory)
 
 
-async def _file_chunks(source: ClipboardFile) -> AsyncIterator[bytes]:
+async def _file_chunks(
+    source: ClipboardFile, run_blocking: Callable[..., Awaitable[bytes]],
+) -> AsyncIterator[bytes]:
     remaining = source.size
     while remaining:
-        chunk = await asyncio.to_thread(source.handle.read, min(CHUNK_BYTES, remaining))
+        chunk = await run_blocking(source.handle.read, min(CHUNK_BYTES, remaining))
         if not chunk:
             raise ClipboardUploadError("The file changed while uploading. Check Clipboard before retrying.", 409)
         remaining -= len(chunk)
@@ -96,7 +98,11 @@ def _valid_link(url: object) -> bool:
 
 
 class ClipboardUploader:
-    def __init__(self, base_url: str | None = None) -> None:
+    def __init__(
+        self, base_url: str | None = None,
+        *, run_blocking: Callable[..., Awaitable[bytes]] = asyncio.to_thread,
+    ) -> None:
+        self._run_blocking = run_blocking
         self.base_url = (base_url or os.environ.get("MUXDECK_CLIPBOARD_BASE_URL", DEFAULT_CLIPBOARD_BASE_URL)).rstrip("/")
         parsed = urlsplit(self.base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
@@ -123,7 +129,7 @@ class ClipboardUploader:
             # The source stays on the server; memory usage is bounded by chunks.
             form = FormData(quote_fields=False)
             filename = source.name.replace("\r", "").replace("\n", "") or "file"
-            form.add_field("file", _file_chunks(source), filename=filename,
+            form.add_field("file", _file_chunks(source, self._run_blocking), filename=filename,
                            content_type=mimetypes.guess_type(filename)[0] or "application/octet-stream")
             try:
                 async with client.post(self.base_url + "/api/paste", data=form, headers={"Accept": "application/json"}, allow_redirects=False) as response:

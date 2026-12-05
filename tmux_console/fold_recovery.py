@@ -9,7 +9,7 @@ import asyncio
 import logging
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +89,7 @@ def register_fold_recovery_routes(
     reference_recovery: AgentReferenceRecovery, transcripts: AgentTranscriptReader,
     titles: SessionTitleStore, scrollback: ScrollbackRecorder, session_lock: asyncio.Lock,
     record_created: Callable[..., list[str]], notify_sessions: Callable[[], None],
+    run_blocking: Callable[..., Awaitable[Any]] = asyncio.to_thread,
 ) -> None:
     def error_response(error: Exception) -> web.Response:
         if isinstance(error, (WorkspaceNotFoundError, RecoveryRecordNotFoundError)):
@@ -301,7 +302,7 @@ def register_fold_recovery_routes(
                         raise TmuxSessionIdentityChangedError(f"{command[0]} is unavailable on this host; recover the shell only")
                     command[0] = executable
                     async with session_verification():
-                        source = await asyncio.to_thread(transcripts.read, [snapshot], limit=1, view="conversation")
+                        source = await run_blocking(transcripts.read, [snapshot], limit=1, view="conversation")
                     if source["status"] != "available":
                         raise TmuxSessionIdentityChangedError(source.get("notice") or "The saved coding conversation is unavailable; recover the shell only")
                     reference = AgentReference(snapshot["agentType"], command[-1])

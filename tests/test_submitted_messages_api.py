@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from dataclasses import replace
 
 import pytest
@@ -48,15 +49,24 @@ def setup_archive(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_messages_follow_identity_across_rename_end_and_name_reuse(setup_archive):
+@pytest.mark.parametrize("isolated_history", [False, True])
+async def test_messages_follow_identity_across_rename_end_and_name_reuse(setup_archive, monkeypatch, isolated_history):
     source, store, tmux, references = setup_archive
-    app = create_app(tmux=tmux, agent_references=references, submitted_messages=store, base_path="/mux")
+    monkeypatch.setenv("MUXDECK_CODEX_HISTORY_FILE", str(source))
+    app = create_app(
+        tmux=tmux, agent_references=references, submitted_messages=None if isolated_history else store,
+        base_path="/mux", isolated_history=isolated_history,
+    )
     async with TestClient(TestServer(app)) as client:
         response = await client.get("/mux/api/sessions/agent/submitted-messages?identity=$1:100:90:321")
         assert response.status == 200
         assert response.headers["Cache-Control"] == "no-store"
         messages = (await response.json())["messages"]
         assert [item["text"] for item in messages] == ["Final edited message\nwith two lines"]
+        if isolated_history:
+            diagnostics = await (await client.get("/mux/api/session-control/diagnostics")).json()
+            worker = diagnostics["workers"]["archive"]
+            assert isinstance(worker["pid"], int) and worker["pid"] != os.getpid()
         history_id = app[SESSION_REGISTRY_KEY].list_history()["entries"][0]["id"]
         tmux.session = replace(tmux.session, name="renamed")
         response = await client.get("/mux/api/sessions/renamed/submitted-messages")
