@@ -307,27 +307,37 @@ function layOutHeader(container: HTMLElement, offscreen: HTMLElement[]) {
   });
 }
 
-describe("ConsoleScreen title copying", () => {
-  it.each([null, "Release review: α & β"])("copies the displayed title beside the heading (%s)", async (customTitle) => {
+describe("ConsoleScreen session identity copying", () => {
+  it.each([null, "Release review: α & β"])("copies each displayed session identifier (%s)", async (customTitle) => {
     const copy = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
     vi.mocked(listSessions).mockResolvedValue([session(customTitle)]);
     renderWithTheme(<ConsoleScreen sessionName="test" onBack={vi.fn()} />);
 
-    const title = customTitle || "test";
-    const heading = await screen.findByRole("heading", { name: title });
-    const button = screen.getByRole("button", { name: "Copy session title" });
-    expect(heading.nextElementSibling).toBe(button);
-    fireEvent.click(button);
-
-    await waitFor(() => expect(button).toHaveAttribute("title", "Session title copied"));
-    expect(copy).toHaveBeenCalledExactlyOnceWith(title);
+    const heading = await screen.findByRole("heading", { name: customTitle || "test" });
+    const nameButton = screen.getByRole("button", { name: "Copy session name" });
+    const titleButton = screen.queryByRole("button", { name: "Copy session title" });
+    if (customTitle) {
+      expect(heading.nextElementSibling).toBe(titleButton);
+      expect(nameButton.previousElementSibling).toHaveTextContent(/^test$/);
+      fireEvent.click(titleButton!);
+      await waitFor(() => expect(titleButton).toHaveAttribute("title", "Session title copied"));
+    } else {
+      expect(heading.nextElementSibling).toBe(nameButton);
+      expect(titleButton).not.toBeInTheDocument();
+    }
+    fireEvent.click(nameButton);
+    await waitFor(() => expect(nameButton).toHaveAttribute("title", "Session name copied"));
+    expect(copy.mock.calls).toEqual(customTitle ? [[customTitle], ["test"]] : [["test"]]);
     expect(renameSession).not.toHaveBeenCalled();
     expect(updateSessionTitle).not.toHaveBeenCalled();
     expect(liveTerminalHandle.send).not.toHaveBeenCalled();
   });
 
-  it.each(["denied", "unavailable"])("offers the selected title for manual copying when clipboard access is %s", async (failure) => {
+  it.each([
+    { field: "title", failure: "denied" },
+    { field: "name", failure: "unavailable" },
+  ])("offers the $field for manual copying when clipboard access is $failure", async ({ field, failure }) => {
     const copy = vi.fn().mockRejectedValue(new Error("Denied"));
     Object.defineProperty(navigator, "clipboard", {
       configurable: true, value: failure === "denied" ? { writeText: copy } : undefined,
@@ -336,15 +346,16 @@ describe("ConsoleScreen title copying", () => {
     vi.mocked(listSessions).mockResolvedValue([session(title)]);
     renderWithTheme(<ConsoleScreen sessionName="test" onBack={vi.fn()} />);
     await screen.findByRole("heading", { name: title });
-    const button = screen.getByRole("button", { name: "Copy session title" });
+    const button = screen.getByRole("button", { name: `Copy session ${field}` });
     fireEvent.click(button);
 
-    const manual = await screen.findByRole("textbox", { name: "Session title to copy" });
-    expect(manual).toHaveValue(title);
+    const manual = await screen.findByRole("textbox", { name: `Session ${field} to copy` });
+    const value = field === "title" ? title : "test";
+    expect(manual).toHaveValue(value);
     expect(manual).toHaveAttribute("readonly");
     await waitFor(() => {
       expect(manual).toHaveFocus();
-      expect((manual as HTMLInputElement).selectionEnd).toBe(title.length);
+      expect((manual as HTMLInputElement).selectionEnd).toBe(value.length);
     });
     fireEvent.keyDown(manual, { key: "Escape" });
     expect(manual).not.toBeInTheDocument();
@@ -3732,7 +3743,8 @@ describe("ConsoleScreen session identity", () => {
       customTitle: "Mobile work",
     }));
     expect(await screen.findByRole("heading", { name: "Mobile work" })).toBeVisible();
-    expect(screen.getByText("test / /work")).toBeVisible();
+    expect(screen.getByText("test", { exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Browse files in /work" })).toHaveTextContent(/^\/work$/);
     expect(document.title).toBe("Mobile work - Muxdeck");
     expect(screen.queryByRole("dialog", { name: "Edit title and tags" }))
       .not.toBeInTheDocument();

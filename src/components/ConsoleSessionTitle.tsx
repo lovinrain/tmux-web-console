@@ -1,60 +1,86 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckIcon, CloseIcon, WindowCopyIcon } from "../icons";
 
-export function ConsoleSessionTitle({ title, children }: { title: string; children?: ReactNode }) {
-  const [copied, setCopied] = useState<"idle" | "done" | "manual">("idle");
-  const currentTitleRef = useRef<string | null>(title);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+type CopyField = "name" | "title";
+type CopyResult = { field: CopyField; status: "done" | "manual" };
+
+export function ConsoleSessionTitle({ name, title, directory, children }: {
+  name: string;
+  title: string | null;
+  directory: ReactNode;
+  children?: ReactNode;
+}) {
+  const [copied, setCopied] = useState<CopyResult | null>(null);
+  const copyRequestRef = useRef(0);
+  const nameButtonRef = useRef<HTMLButtonElement>(null);
+  const titleButtonRef = useRef<HTMLButtonElement>(null);
   const manualRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    currentTitleRef.current = title;
-    setCopied("idle");
-    return () => { currentTitleRef.current = null; };
-  }, [title]);
+    setCopied(null);
+    return () => { copyRequestRef.current += 1; };
+  }, [name, title]);
 
   useEffect(() => {
-    if (copied === "manual") {
+    if (copied?.status === "manual") {
       manualRef.current?.focus();
       manualRef.current?.select();
     }
-    if (copied !== "done") return;
-    const timer = window.setTimeout(() => setCopied("idle"), 2000);
+    if (copied?.status !== "done") return;
+    const timer = window.setTimeout(() => setCopied(null), 2000);
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const copy = async () => {
-    let result: "done" | "manual";
+  const copy = async (field: CopyField, value: string) => {
+    const request = ++copyRequestRef.current;
+    let status: CopyResult["status"];
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(title);
-      result = "done";
-    } catch { result = "manual"; }
-    if (currentTitleRef.current === title) setCopied(result);
+      await navigator.clipboard.writeText(value);
+      status = "done";
+    } catch { status = "manual"; }
+    if (copyRequestRef.current === request) setCopied({ field, status });
   };
   const closeManualCopy = () => {
-    setCopied("idle");
-    buttonRef.current?.focus();
+    setCopied(null);
+    (copied?.field === "title" ? titleButtonRef : nameButtonRef).current?.focus();
+  };
+
+  const copyButton = (field: CopyField, value: string) => {
+    const done = copied?.field === field && copied.status === "done";
+    const label = `Copy session ${field}`;
+    const confirmation = `Session ${field} copied`;
+    return <>
+      <button ref={field === "title" ? titleButtonRef : nameButtonRef} type="button"
+        className="console-session-history-button console-session-copy-button"
+        aria-label={label}
+        title={done ? confirmation : label}
+        data-copied={done ? "true" : undefined}
+        onMouseDown={(event) => event.preventDefault()} onClick={() => void copy(field, value)}>
+        {done ? <CheckIcon /> : <WindowCopyIcon />}
+      </button>
+      {done && <span className="session-sr-only" role="status">{confirmation}</span>}
+    </>;
   };
 
   return <>
     <div className="console-title-line">
-      <h1>{title}</h1>
-      <button ref={buttonRef} type="button"
-        className="console-session-history-button console-title-copy-button"
-        aria-label="Copy session title"
-        title={copied === "done" ? "Session title copied" : "Copy session title"}
-        data-copied={copied === "done" ? "true" : undefined}
-        onMouseDown={(event) => event.preventDefault()} onClick={() => void copy()}>
-        {copied === "done" ? <CheckIcon /> : <WindowCopyIcon />}
-      </button>
-      {copied === "done" && <span className="session-sr-only" role="status">Session title copied</span>}
+      <h1 title={title || name}>{title || name}</h1>
+      {title ? copyButton("title", title) : copyButton("name", name)}
       {children}
     </div>
-    {copied === "manual" && <div className="console-title-manual-copy">
-      <span>Clipboard unavailable. Select and copy the title:</span>
+    <div className="console-session-details">
+      {title && <div className="console-session-name">
+        <span title={name}>{name}</span>
+        {copyButton("name", name)}
+      </div>}
+      {directory}
+    </div>
+    {copied?.status === "manual" && <div className="console-session-manual-copy">
+      <span>Clipboard unavailable. Select and copy the session {copied.field}.</span>
       <div>
-        <input ref={manualRef} value={title} readOnly aria-label="Session title to copy"
+        <input ref={manualRef} value={copied.field === "title" ? title || "" : name}
+          readOnly aria-label={`Session ${copied.field} to copy`}
           onFocus={(event) => event.currentTarget.select()}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
@@ -62,7 +88,7 @@ export function ConsoleSessionTitle({ title, children }: { title: string; childr
             }
           }} />
         <button type="button" className="console-session-history-button"
-          aria-label="Close manual title copy" onClick={closeManualCopy}><CloseIcon /></button>
+          aria-label={`Close manual ${copied.field} copy`} onClick={closeManualCopy}><CloseIcon /></button>
       </div>
     </div>}
   </>;

@@ -3046,7 +3046,7 @@ test("mobile Focus floats shortcut buttons without changing desktop focus", asyn
   }
 });
 
-test("session title copies directly from the console header on desktop and mobile", async ({
+test("session name and title copy independently from the console header on desktop and mobile", async ({
   page, request, context,
 }, testInfo) => {
   const title = "Release review: copy this session title – α";
@@ -3060,32 +3060,47 @@ test("session title copies directly from the console header on desktop and mobil
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
     await expect(page.locator(".connection-badge")).toContainText("Live");
     const frames = await trackTerminalInputFrames(page, ["click", "keydown"]);
-    const copy = page.locator(".console-title-line").getByRole("button", { name: "Copy session title", exact: true });
-    await expect(copy).toBeInViewport();
-    await page.locator(".console-header").screenshot({ path: testInfo.outputPath("session-title-copy-desktop.png") });
-    await copy.focus();
+    const header = page.locator(".console-header");
+    const copyTitle = header.getByRole("button", { name: "Copy session title", exact: true });
+    const copyName = header.getByRole("button", { name: "Copy session name", exact: true });
+    const displayedName = header.locator(".console-session-name").getByText(sessionName, { exact: true });
+    await expect(displayedName).toBeVisible();
+    await expect(copyTitle).toBeInViewport();
+    await expect(copyName).toBeInViewport();
+    await header.screenshot({ path: testInfo.outputPath("session-identity-desktop.png") });
+    await copyTitle.focus();
     await page.keyboard.press("Enter");
-    await expect(copy).toHaveAttribute("title", "Session title copied");
+    await expect(copyTitle).toHaveAttribute("title", "Session title copied");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(title);
+    await copyName.click();
+    await expect(copyName).toHaveAttribute("title", "Session name copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(sessionName);
 
     await page.setViewportSize({ width: 320, height: 740 });
-    await expect(copy).toBeInViewport();
-    const box = (await copy.boundingBox())!;
-    expect(box.width).toBeGreaterThanOrEqual(44);
-    expect(box.height).toBeGreaterThanOrEqual(44);
+    for (const button of [copyTitle, copyName]) {
+      await expect(button).toBeInViewport();
+      const box = (await button.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await displayedName.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await expect(copy).toHaveAttribute("title", "Copy session title");
-    await page.locator(".console-header").screenshot({ path: testInfo.outputPath("session-title-copy-mobile.png") });
-    await copy.click();
-    await expect(copy).toHaveAttribute("title", "Session title copied");
+    await header.screenshot({ path: testInfo.outputPath("session-identity-mobile.png") });
+    await copyTitle.click();
+    await expect(copyTitle).toHaveAttribute("title", "Session title copied");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(title);
+    await copyName.click();
+    await expect(copyName).toHaveAttribute("title", "Session name copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(sessionName);
 
     expect((await request.put("/mux/api/session-title", {
       data: { session: sessionName, title: "" },
     })).ok()).toBe(true);
     await expect(page.getByRole("heading", { name: sessionName, exact: true })).toBeVisible();
-    await copy.click();
-    await expect(copy).toHaveAttribute("title", "Session title copied");
+    await expect(copyTitle).toHaveCount(0);
+    await expect(copyName).toHaveAttribute("title", "Copy session name");
+    await copyName.click();
+    await expect(copyName).toHaveAttribute("title", "Session name copied");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(sessionName);
     expect(await frames()).toBe(0);
   } finally {

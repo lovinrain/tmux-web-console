@@ -2412,6 +2412,37 @@ export function ConsoleScreen({
       uploadSessionAttachment(session.name, session.id, file, signal)
     )
     : undefined;
+  const directoryControl = (
+    <button
+      type="button"
+      className="console-cwd-button"
+      aria-label={pane?.path && !mobileLayout
+        ? `Browse files in ${pane.path}`
+        : `Pane working directory: ${pane?.path || "unavailable"}`}
+      aria-controls={filesControlId}
+      aria-expanded={filesOpen}
+      disabled={!session || !pane?.path || mobileLayout}
+      title={pane?.path
+        ? mobileLayout
+          ? "File browsing is available in the desktop layout"
+          : "Browse this pane's working directory"
+        : undefined}
+      onClick={() => {
+        if (filesOpen) setFilesOpen(false);
+        else if (session && pane?.path) {
+          setFileBrowserTarget({ sessionName: session.name, sessionId: session.id, paneId: pane.id, panePath: pane.path });
+          if (fileBrowserTarget) {
+            fileOpenRequestIdRef.current += 1;
+            setFileOpenRequest({ id: fileOpenRequestIdRef.current, path: pane.path });
+          }
+          setFilesOpen(true);
+        }
+      }}
+    >
+      <FolderIcon />
+      <span>{pane?.path || "Loading tmux session..."}</span>
+    </button>
+  );
 
   return (
     <RootElement
@@ -2578,7 +2609,7 @@ export function ConsoleScreen({
           </button>
         )}
         <div className="console-identity">
-          <ConsoleSessionTitle title={session?.customTitle || sessionName}>
+          <ConsoleSessionTitle name={sessionName} title={session?.customTitle || null} directory={directoryControl}>
             <span className={`agent-badge ${classification.tone}`}>{classification.label}</span>
             {!embedded && !ephemeral && !desktopTerminalFocus
               && (onNavigateSessionHistory || showCollapsedSessionSwitcher) && (
@@ -2591,37 +2622,6 @@ export function ConsoleScreen({
               />
             )}
           </ConsoleSessionTitle>
-          <button
-            type="button"
-            className="console-cwd-button"
-            aria-label={pane?.path && !mobileLayout
-              ? `Browse files in ${pane.path}`
-              : `Pane working directory: ${pane?.path || "unavailable"}`}
-            aria-controls={filesControlId}
-            aria-expanded={filesOpen}
-            disabled={!session || !pane?.path || mobileLayout}
-            title={pane?.path
-              ? mobileLayout
-                ? "File browsing is available in the desktop layout"
-                : "Browse this pane's working directory"
-              : undefined}
-            onClick={() => {
-              if (filesOpen) setFilesOpen(false);
-              else if (session && pane?.path) {
-                setFileBrowserTarget({ sessionName: session.name, sessionId: session.id, paneId: pane.id, panePath: pane.path });
-                if (fileBrowserTarget) {
-                  fileOpenRequestIdRef.current += 1;
-                  setFileOpenRequest({ id: fileOpenRequestIdRef.current, path: pane.path });
-                }
-                setFilesOpen(true);
-              }
-            }}
-          >
-            <FolderIcon />
-            <span>{session?.customTitle
-              ? `${sessionName} / ${pane?.path || "loading"}`
-              : pane?.path || "Loading tmux session..."}</span>
-          </button>
           {fileBrowserTarget && !filesOpen && !mobileLayout && (
             <button type="button" className="console-files-foreground"
               aria-controls={filesControlId}

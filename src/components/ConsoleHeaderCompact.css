@@ -14,7 +14,7 @@
   }
 
   html[data-theme][data-palette] .console-shell[data-console-header-tray="false"] > .console-header-compact:has(.workspace-header-widgets) {
-    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, min(48%, 560px));
+    grid-template-columns: auto minmax(min(240px, 60%), 1fr) auto minmax(0, min(48%, 560px));
   }
 
   html[data-theme][data-palette] .console-header-compact > .console-dashboard-navigation {

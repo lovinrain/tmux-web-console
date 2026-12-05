@@ -8114,6 +8114,35 @@ span.workspace-tab-group-toggle {
   white-space: nowrap;
 }
 
+.console-session-details,
+.console-session-name {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.console-session-details:has(.console-session-name) {
+  margin-top: 2px;
+}
+
+.console-session-name + .console-cwd-button {
+  width: auto;
+  margin-top: 0;
+}
+
+.console-session-name {
+  color: var(--paper);
+  font-family: "JetBrains Mono Variable", monospace;
+  font-size: 11px;
+}
+
+.console-session-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .console-session-history-navigation {
   display: inline-flex;
   flex: 0 0 auto;
@@ -8152,11 +8181,15 @@ span.workspace-tab-group-toggle {
   height: 16px;
 }
 
-.console-title-copy-button[data-copied="true"] {
+:where(.console-session-name) > .console-session-copy-button {
+  height: 21px;
+}
+
+.console-session-copy-button[data-copied="true"] {
   color: var(--acid);
 }
 
-.console-title-manual-copy {
+.console-session-manual-copy {
   display: grid;
   max-width: 360px;
   gap: 5px;
@@ -8165,14 +8198,14 @@ span.workspace-tab-group-toggle {
   font-size: 10px;
 }
 
-.console-title-manual-copy > div {
+.console-session-manual-copy > div {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 5px;
 }
 
-.console-title-manual-copy input {
+.console-session-manual-copy input {
   width: 100%;
   min-width: 0;
   padding: 5px;
@@ -15609,8 +15642,16 @@ html.history-resizing * {
     font-size: 14px;
   }
 
-  .console-title-copy-button,
-  .console-title-manual-copy button {
+  .console-session-details {
+    display: block;
+  }
+
+  .console-session-name + .console-cwd-button {
+    margin-top: 2px;
+  }
+
+  .console-session-copy-button,
+  .console-session-manual-copy button {
     width: 44px;
     height: 44px;
   }
