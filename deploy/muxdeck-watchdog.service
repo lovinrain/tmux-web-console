@@ -1,0 +1,12 @@
+[Unit]
+Description=Muxdeck authenticated session-control watchdog
+After=muxdeck.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+StateDirectory=muxdeck-watchdog
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /usr/local/libexec/muxdeck-watchdog/muxdeck_watchdog.py
+TimeoutStartSec=50

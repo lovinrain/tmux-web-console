@@ -35,8 +35,33 @@ journalctl -u muxdeck.service --since '-15 minutes' >"$MUXDECK_INCIDENT_DIR/jour
 The service logs the lock owner and stack after five seconds and logs requests
 still waiting for response headers after ten seconds. An open event stream or
 WebSocket stops counting toward the request threshold after its handshake.
-Only the service owner may authorize an outage restart. Continue through the
-identity-fenced Muxdeck tools when control recovers.
+Follow the owner's recovery policy. On la, decision 964 delegates outage restarts
+to the external watchdog. Continue through the identity-fenced Muxdeck tools
+when control recovers.
+
+### External systemd watchdog
+
+The optional `deploy/muxdeck-watchdog.{service,timer}` units run independently
+of the web process. The la unit reads the existing private control-token file
+and probes the authenticated health and inventory endpoints over loopback. Three
+consecutive failed probes against the same PID and process start time trigger a
+bounded capture. The watchdog checks the tmux socket, service cgroup and
+`KillMode=process` using the deployment checker, then probes once more before
+restarting only `muxdeck.service`. Credential and route errors page the owner
+as configuration problems.
+
+Install the watchdog and `scripts/check_deployment.py` together under
+`/usr/local/libexec/muxdeck-watchdog/`. The unit reads an owner-provided HTTPS
+ntfy topic URL from the root-only `/etc/muxdeck-watchdog/ntfy-url` file. Validate
+both units and trial them against a disposable service and tmux socket before
+enabling production. The audit log, notices, restart ledger, and per-PID
+captures are private under `/var/lib/muxdeck-watchdog/`.
+
+Two restart attempts fit in any rolling hour. A further confirmed failure
+captures evidence, sends one cap notice, and suspends the watchdog pending
+owner review. Disable the production timer with
+`systemctl disable --now muxdeck-watchdog.timer`. Keep the incident capture and
+restart ledger when reviewing or rearming a suspended watchdog.
 
 ## The hierarchy and its meaning
 

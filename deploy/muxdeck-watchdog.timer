@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Muxdeck session control every ten seconds
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+Unit=muxdeck-watchdog.service
+
+[Install]
+WantedBy=timers.target
