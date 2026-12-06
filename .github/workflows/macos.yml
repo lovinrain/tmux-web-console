@@ -64,13 +64,17 @@ jobs:
           kill "$app_pid"
           wait "$app_pid" 2>/dev/null || true
           app_pid=
-          test_binary="$smoke_app/Contents/MacOS/Muxdeck"
+          test_app="$RUNNER_TEMP/WindowThemeTest.app"
+          mkdir -p "$test_app/Contents/MacOS"
+          cp "$smoke_app/Contents/Info.plist" "$test_app/Contents/Info.plist"
+          plutil -replace CFBundleIdentifier -string 'io.github.lovinrain.Muxdeck.WindowThemeTest' "$test_app/Contents/Info.plist"
+          test_binary="$test_app/Contents/MacOS/Muxdeck"
           xcrun swiftc -target "$(uname -m)-apple-macos13.0" -parse-as-library \
             desktop/macos/MuxdeckApp.swift desktop/macos/BrowserWindow.swift \
             desktop/macos/tests/WindowThemeSmoke.swift -o "$test_binary" \
             -D MUXDECK_WINDOW_THEME_TEST
-          codesign --force --sign - "$smoke_app"
-          "$test_binary"
+          codesign --force --sign - "$test_app"
+          if ! "$test_binary"; then cat "$fixture/server.log"; exit 1; fi
       - name: Package the app
         run: |
           ditto -c -k --keepParent "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$RUNNER_TEMP/Muxdeck-macOS-universal.zip"

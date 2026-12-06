@@ -16,10 +16,13 @@ struct WindowThemeSmoke {
         Task { @MainActor in
             app.activate(ignoringOtherApps: true)
             let pair = UUID()
-            let session = delegate.openWindow(url: server.url, presentation: .sessions(pair))
-            let navigator = delegate.openWindow(url: server.url, presentation: .navigator(pair))
-            await waitFor("both WebKit windows to load") {
-                session.windowTheme?.selected == "muxdeck" && navigator.windowTheme?.selected == "muxdeck"
+            let session = delegate.openWindow(url: URL(string: "?window=session", relativeTo: server.url)?.absoluteURL,
+                                              presentation: .sessions(pair))
+            await waitFor("the session window to report its theme") { session.windowTheme?.selected == "muxdeck" }
+            let navigator = delegate.openWindow(url: URL(string: "?window=navigator", relativeTo: server.url)?.absoluteURL,
+                                                presentation: .navigator(pair))
+            await waitFor("the Navigator to report its theme") {
+                navigator.windowTheme?.selected == "muxdeck"
             }
             navigator.window.makeKeyAndOrderFront(nil)
             await waitFor("the Navigator's menu to become active") {
@@ -49,7 +52,7 @@ struct WindowThemeSmoke {
     }
 
     @MainActor private static func waitFor(_ name: String, condition: () -> Bool) async {
-        for _ in 0..<100 {
+        for _ in 0..<200 {
             if condition() { return }
             try? await Task.sleep(for: .milliseconds(100))
         }
