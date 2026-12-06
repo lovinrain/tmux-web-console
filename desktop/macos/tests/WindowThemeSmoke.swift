@@ -22,22 +22,23 @@ struct WindowThemeSmoke {
                 session.windowTheme?.selected == "muxdeck" && navigator.windowTheme?.selected == "muxdeck"
             }
             navigator.window.makeKeyAndOrderFront(nil)
-            await waitFor("the Navigator to take focus") { app.keyWindow === navigator.window }
-            menu.update()
+            await waitFor("the Navigator's menu to become active") {
+                app.keyWindow === navigator.window && menu.item(withTitle: "Muxdeck dark")?.state == .on
+            }
             guard let paper = menu.item(withTitle: "Paper"), let action = paper.action else {
                 fatalError("The focused Navigator must offer the Paper theme")
             }
             precondition(paper.state == .off)
             precondition(app.sendAction(action, to: paper.target, from: paper))
-            await waitFor("the Navigator to apply Paper") { navigator.windowTheme?.selected == "paper" }
+            await waitFor("the Navigator to apply Paper") {
+                navigator.windowTheme?.selected == "paper" && menu.item(withTitle: "Paper")?.state == .on
+            }
             precondition(session.windowTheme?.selected == "muxdeck")
-            menu.update()
-            precondition(menu.item(withTitle: "Paper")?.state == .on)
 
             session.window.makeKeyAndOrderFront(nil)
-            await waitFor("the session window to take focus") { app.keyWindow === session.window }
-            menu.update()
-            precondition(menu.item(withTitle: "Muxdeck dark")?.state == .on)
+            await waitFor("the session window's menu to become active") {
+                app.keyWindow === session.window && menu.item(withTitle: "Muxdeck dark")?.state == .on
+            }
             precondition(menu.item(withTitle: "Paper")?.state == .off)
             navigator.window.close()
             precondition(session.presentation.pair == nil && session.windowTheme?.selected == "muxdeck")

@@ -97,6 +97,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
               let theme = try? JSONDecoder().decode(WindowTheme.self, from: data),
               theme.choices.contains(where: { $0.id == theme.selected }) else { return }
         windowTheme = theme
+        if window.isKeyWindow { app?.refreshWindowThemeMenu() }
     }
 
     func selectWindowTheme(_ id: String) {
@@ -109,6 +110,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         windowTheme = nil
+        if window.isKeyWindow { app?.refreshWindowThemeMenu() }
     }
 
     private func updateTitle() {
@@ -118,6 +120,10 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
 
     func windowWillClose(_ notification: Notification) {
         app?.closed(self)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        app?.refreshWindowThemeMenu()
     }
 
     private func openExternal(_ url: URL) {

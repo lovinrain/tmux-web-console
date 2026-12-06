@@ -55,7 +55,7 @@ struct MuxdeckServer {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let server: MuxdeckServer
     private var browsers: [BrowserWindow] = []
     private let windowThemeMenu = NSMenu(title: "Window Theme")
@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
            let companion = browsers.first(where: { $0.presentation.pair == pair }) {
             companion.setPresentation(.combined)
         }
+        refreshWindowThemeMenu()
     }
 
     @objc private func newWindow(_ sender: Any?) {
@@ -139,16 +140,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if let id = item.representedObject as? String { currentBrowser?.selectWindowTheme(id) }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === windowThemeMenu else { return }
+    func refreshWindowThemeMenu() {
         windowThemeMenu.removeAllItems()
         guard let theme = currentBrowser?.windowTheme else {
-            let item = menu.addItem(withTitle: "Theme unavailable on this page", action: nil, keyEquivalent: "")
+            let item = windowThemeMenu.addItem(withTitle: "Theme unavailable on this page", action: nil, keyEquivalent: "")
             item.isEnabled = false
             return
         }
         for choice in theme.choices {
-            let item = menu.addItem(withTitle: choice.name, action: #selector(selectWindowTheme(_:)), keyEquivalent: "")
+            let item = windowThemeMenu.addItem(withTitle: choice.name, action: #selector(selectWindowTheme(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = choice.id
             item.state = choice.id == theme.selected ? .on : .off
@@ -198,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let view = menu("View")
         let theme = view.addItem(withTitle: "Window Theme", action: nil, keyEquivalent: "")
         theme.submenu = windowThemeMenu
-        windowThemeMenu.delegate = self
+        refreshWindowThemeMenu()
         command(view, "Reload", #selector(reload(_:)), "r")
         view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
         let window = menu("Window")
