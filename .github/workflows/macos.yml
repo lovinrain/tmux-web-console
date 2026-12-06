@@ -30,7 +30,7 @@ jobs:
           xcrun lipo "$app/Contents/MacOS/Muxdeck" -verify_arch arm64 x86_64
           plutil -lint "$app/Contents/Info.plist"
           test "$(plutil -extract MuxdeckServerURL raw -o - "$app/Contents/Info.plist")" = 'https://la.99818888.xyz/mux/'
-      - name: Smoke-test launch and host loading in WebKit
+      - name: Smoke-test launch and window themes in WebKit
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/muxdeck-smoke"
@@ -39,7 +39,7 @@ jobs:
           plutil -replace MuxdeckServerURL -string 'http://127.0.0.1:57483/mux/' "$smoke_app/Contents/Info.plist"
           codesign --force --sign - "$smoke_app"
           mkdir -p "$fixture/mux"
-          printf '<title>Muxdeck smoke test</title>\n' > "$fixture/mux/index.html"
+          cp desktop/macos/tests/window-theme.html "$fixture/mux/index.html"
           python3 -u -m http.server 57483 --bind 127.0.0.1 --directory "$fixture" > "$fixture/server.log" 2>&1 &
           server_pid=$!
           app_pid=
@@ -56,12 +56,21 @@ jobs:
           "$smoke_app/Contents/MacOS/Muxdeck" &
           app_pid=$!
           for attempt in {1..60}; do
-            if grep -Fq 'GET /mux/ HTTP/' "$fixture/server.log"; then exit 0; fi
+            if grep -Fq 'GET /mux/ HTTP/' "$fixture/server.log"; then break; fi
             kill -0 "$app_pid"
             sleep 0.5
           done
-          cat "$fixture/server.log"
-          exit 1
+          grep -F 'GET /mux/ HTTP/' "$fixture/server.log"
+          kill "$app_pid"
+          wait "$app_pid" 2>/dev/null || true
+          app_pid=
+          test_binary="$smoke_app/Contents/MacOS/Muxdeck"
+          xcrun swiftc -target "$(uname -m)-apple-macos13.0" -parse-as-library \
+            desktop/macos/MuxdeckApp.swift desktop/macos/BrowserWindow.swift \
+            desktop/macos/tests/WindowThemeSmoke.swift -o "$test_binary" \
+            -D MUXDECK_WINDOW_THEME_TEST
+          codesign --force --sign - "$smoke_app"
+          "$test_binary"
       - name: Package the app
         run: |
           ditto -c -k --keepParent "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$RUNNER_TEMP/Muxdeck-macOS-universal.zip"

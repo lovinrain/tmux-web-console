@@ -55,11 +55,13 @@ struct MuxdeckServer {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private let server: MuxdeckServer
     private var browsers: [BrowserWindow] = []
+    private let windowThemeMenu = NSMenu(title: "Window Theme")
     private var currentBrowser: BrowserWindow? {
-        browsers.first { $0.window === NSApp.keyWindow || $0.window === NSApp.mainWindow }
+        guard let focusedWindow = NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        return browsers.first { $0.window === focusedWindow || $0.window.attachedSheet === focusedWindow }
     }
 
     init(server: MuxdeckServer) {
@@ -133,6 +135,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         else { browser.webView.reload() }
     }
 
+    @objc private func selectWindowTheme(_ item: NSMenuItem) {
+        if let id = item.representedObject as? String { currentBrowser?.selectWindowTheme(id) }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === windowThemeMenu.supermenu else { return }
+        windowThemeMenu.removeAllItems()
+        guard let theme = currentBrowser?.windowTheme else {
+            let item = windowThemeMenu.addItem(withTitle: "Theme unavailable on this page", action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            return
+        }
+        for choice in theme.choices {
+            let item = windowThemeMenu.addItem(withTitle: choice.name, action: #selector(selectWindowTheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = choice.id
+            item.state = choice.id == theme.selected ? .on : .off
+        }
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleSplit(_:)) {
             let paired = currentBrowser?.presentation.pair != nil
@@ -142,7 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return item.action != #selector(reload(_:)) || currentBrowser != nil
     }
 
-    private func installMenus() {
+    func installMenus() {
         let menuBar = NSMenu()
         func menu(_ title: String) -> NSMenu {
             let item = NSMenuItem()
@@ -174,6 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let view = menu("View")
+        view.delegate = self
+        let theme = view.addItem(withTitle: "Window Theme", action: nil, keyEquivalent: "")
+        theme.submenu = windowThemeMenu
         command(view, "Reload", #selector(reload(_:)), "r")
         view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
         let window = menu("Window")
@@ -186,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 }
 
+#if !MUXDECK_WINDOW_THEME_TEST
 @main
 struct MuxdeckApp {
     @MainActor static func main() {
@@ -203,3 +229,4 @@ struct MuxdeckApp {
         withExtendedLifetime(delegate) { app.run() }
     }
 }
+#endif

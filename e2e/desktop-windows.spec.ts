@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import type { SavedWorkspace } from "../src/api";
+import { WINDOW_THEME_REQUEST_EVENT } from "../src/desktopWindow";
 import { E2E_AUTH_PASSWORD, E2E_AUTH_USERNAME } from "./authFixture";
 
 const socket = process.env.MUXDECK_PLAYWRIGHT_TMUX_SOCKET;
@@ -18,6 +19,22 @@ const tab = (page: Page, name: string) => nav(page)
 function setPresentation(value: Window["muxdeckDesktopWindow"]) {
   window.muxdeckDesktopWindow = value;
   window.dispatchEvent(new Event("muxdeck-desktop-window"));
+}
+
+function installNativeWindow(id: string) {
+  window.muxdeckNativeWindow = {
+    id,
+    reportTheme: ({ selected, choices }) => {
+      document.documentElement.dataset.reportedTheme = selected;
+      document.documentElement.dataset.reportedThemeChoices = choices.map((choice) => choice.id).join(",");
+    },
+  };
+}
+
+function chooseWindowTheme(page: Page, palette: string) {
+  return page.evaluate(({ type, detail }) => window.dispatchEvent(new CustomEvent(type, { detail })), {
+    type: WINDOW_THEME_REQUEST_EVENT, detail: palette,
+  });
 }
 
 test.use({ viewport: { width: 1400, height: 900 } });
@@ -116,4 +133,38 @@ test("the navigator opens saved pane views on the paired display", async ({ page
   await expect(navigator.locator(".workspace-pane-leaf")).toHaveCount(0);
   await tab(navigator, beta).click();
   await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+});
+
+test("a native theme request changes only its window and survives session switches and reload", async ({ page, context }) => {
+  const href = `/mux/session/${alpha}?tab=${alpha}&tab=${beta}`;
+  await page.addInitScript(installNativeWindow, "session-window");
+  await page.addInitScript(setPresentation, { view: "sessions", pair });
+  await page.goto(href);
+  const sessionRoot = page.locator("html");
+  await expect(sessionRoot).toHaveAttribute("data-reported-theme", "muxdeck");
+
+  const navigator = await context.newPage();
+  await navigator.addInitScript(installNativeWindow, "navigator-window");
+  await navigator.addInitScript(setPresentation, { view: "navigation", pair });
+  await navigator.goto(href);
+  const navigatorRoot = navigator.locator("html");
+  await expect(navigatorRoot).toHaveAttribute("data-reported-theme-choices", /paper/);
+
+  await chooseWindowTheme(navigator, "paper");
+  await expect(navigatorRoot).toHaveAttribute("data-reported-theme", "paper");
+  await expect(navigatorRoot).toHaveAttribute("data-theme", "light");
+  await expect(sessionRoot).toHaveAttribute("data-reported-theme", "muxdeck");
+  await chooseWindowTheme(page, "nord");
+  await expect(sessionRoot).toHaveAttribute("data-palette", "nord");
+  await expect(navigatorRoot).toHaveAttribute("data-palette", "paper");
+
+  await tab(navigator, beta).click();
+  await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+  await Promise.all([page.reload(), navigator.reload()]);
+  await expect(sessionRoot).toHaveAttribute("data-reported-theme", "nord");
+  await expect(navigatorRoot).toHaveAttribute("data-reported-theme", "paper");
+
+  const ordinaryWindow = await context.newPage();
+  await ordinaryWindow.goto("/mux/");
+  await expect(ordinaryWindow.locator("html")).toHaveAttribute("data-palette", "muxdeck");
 });

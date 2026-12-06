@@ -10,8 +10,11 @@
         let theme = "dark";
         let preferences = {};
         try {
-          if (window.localStorage.getItem("muxdeck-theme") === "light") theme = "light";
-          preferences = JSON.parse(window.localStorage.getItem("muxdeck-theme-palettes") || "null") || {};
+          const id = window.muxdeckNativeWindow?.id;
+          const readPreference = (key) =>
+            (id ? window.sessionStorage.getItem(`${key}:${id}`) : null) ?? window.localStorage.getItem(key);
+          if (readPreference("muxdeck-theme") === "light") theme = "light";
+          preferences = JSON.parse(readPreference("muxdeck-theme-palettes") || "null") || {};
         } catch {
           // The app keeps working with its dark default when storage is blocked.
         }

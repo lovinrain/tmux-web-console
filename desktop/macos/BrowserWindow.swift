@@ -1,12 +1,34 @@
 import AppKit
 import WebKit
 
+struct WindowTheme: Decodable {
+    struct Choice: Decodable {
+        let id: String
+        let name: String
+    }
+
+    let selected: String
+    let choices: [Choice]
+}
+
+// WKUserContentController retains its handler. Keep the reference back to the window weak.
+@MainActor
+private final class WindowThemeMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var browser: BrowserWindow?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        browser?.receiveWindowTheme(message)
+    }
+}
+
 @MainActor
 final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let server: MuxdeckServer
     let window: NSWindow
     let webView: WKWebView
     private(set) var presentation: WorkspaceWindow
+    private(set) var windowTheme: WindowTheme?
+    private let windowID = UUID()
     private weak var app: AppDelegate?
     private var titleObservation: NSKeyValueObservation?
 
@@ -35,6 +57,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.updateTitle() }
         }
+        let handler = WindowThemeMessageHandler()
+        handler.browser = self
+        webView.configuration.userContentController.add(handler, name: "muxdeckWindowTheme")
         setPresentation(presentation)
     }
 
@@ -51,11 +76,39 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     func setPresentation(_ presentation: WorkspaceWindow) {
         self.presentation = presentation
         let script = presentation.script
+        let nativeWindow = """
+        window.muxdeckNativeWindow = {
+            id: '\(windowID.uuidString)',
+            reportTheme: (state) => window.webkit.messageHandlers.muxdeckWindowTheme.postMessage(state)
+        };
+        """
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
-        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(source: nativeWindow + "\n" + script,
+                                              injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.evaluateJavaScript(script, completionHandler: nil)
         updateTitle()
+    }
+
+    func receiveWindowTheme(_ message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, server.contains(url),
+              let body = message.body as? [String: Any],
+              let data = try? JSONSerialization.data(withJSONObject: body),
+              let theme = try? JSONDecoder().decode(WindowTheme.self, from: data),
+              theme.choices.contains(where: { $0.id == theme.selected }) else { return }
+        windowTheme = theme
+    }
+
+    func selectWindowTheme(_ id: String) {
+        guard windowTheme?.choices.contains(where: { $0.id == id }) == true else { return }
+        webView.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent('muxdeck:window-theme', { detail: id }));",
+            arguments: ["id": id], in: nil, in: .page, completionHandler: nil
+        )
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        windowTheme = nil
     }
 
     private func updateTitle() {

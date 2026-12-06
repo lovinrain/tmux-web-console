@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Muxdeck smoke test</title>
+<script>
+  const choices = [{ id: "muxdeck", name: "Muxdeck dark" }, { id: "paper", name: "Paper" }];
+  const nativeWindow = window.muxdeckNativeWindow;
+
+  function reportTheme(id) {
+    nativeWindow.reportTheme({ selected: id, choices });
+  }
+
+  window.addEventListener("muxdeck:window-theme", (event) => {
+    sessionStorage.setItem(nativeWindow.id, event.detail);
+    reportTheme(event.detail);
+  });
+  reportTheme(sessionStorage.getItem(nativeWindow.id) ?? "muxdeck");
+</script>

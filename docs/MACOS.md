@@ -36,3 +36,10 @@ other. Closing a native window leaves its tmux sessions running.
 
 The paired views require a server running the frontend that supports split
 workspace windows.
+
+## Choose a theme for each window
+
+Click the window you want to change, then choose **View → Window Theme** in
+the macOS menu bar. The checkmark shows the active palette for that window.
+For example, choose **Paper** for the Navigator and **Nord** for its session
+window. Each window keeps its choice as you switch sessions or reload it.
