@@ -140,15 +140,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === windowThemeMenu.supermenu else { return }
+        guard menu === windowThemeMenu else { return }
         windowThemeMenu.removeAllItems()
         guard let theme = currentBrowser?.windowTheme else {
-            let item = windowThemeMenu.addItem(withTitle: "Theme unavailable on this page", action: nil, keyEquivalent: "")
+            let item = menu.addItem(withTitle: "Theme unavailable on this page", action: nil, keyEquivalent: "")
             item.isEnabled = false
             return
         }
         for choice in theme.choices {
-            let item = windowThemeMenu.addItem(withTitle: choice.name, action: #selector(selectWindowTheme(_:)), keyEquivalent: "")
+            let item = menu.addItem(withTitle: choice.name, action: #selector(selectWindowTheme(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = choice.id
             item.state = choice.id == theme.selected ? .on : .off
@@ -167,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func installMenus() {
         let menuBar = NSMenu()
         func menu(_ title: String) -> NSMenu {
-            let item = NSMenuItem()
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let menu = NSMenu(title: title)
             item.submenu = menu
             menuBar.addItem(item)
@@ -196,9 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let view = menu("View")
-        view.delegate = self
         let theme = view.addItem(withTitle: "Window Theme", action: nil, keyEquivalent: "")
         theme.submenu = windowThemeMenu
+        windowThemeMenu.delegate = self
         command(view, "Reload", #selector(reload(_:)), "r")
         view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
         let window = menu("Window")

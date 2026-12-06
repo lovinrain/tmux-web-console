@@ -8,8 +8,10 @@ struct WindowThemeSmoke {
         let server = MuxdeckServer("http://127.0.0.1:57483/mux/")!
         let delegate = AppDelegate(server: server)
         delegate.installMenus()
-        let view = app.mainMenu!.item(withTitle: "View")!.submenu!
-        let menu = view.item(withTitle: "Window Theme")!.submenu!
+        guard let view = app.mainMenu?.items.compactMap(\.submenu).first(where: { $0.title == "View" }),
+              let menu = view.item(withTitle: "Window Theme")?.submenu else {
+            fatalError("The View menu must contain Window Theme")
+        }
 
         Task { @MainActor in
             app.activate(ignoringOtherApps: true)
@@ -21,18 +23,20 @@ struct WindowThemeSmoke {
             }
             navigator.window.makeKeyAndOrderFront(nil)
             await waitFor("the Navigator to take focus") { app.keyWindow === navigator.window }
-            view.delegate?.menuNeedsUpdate?(view)
-            let paper = menu.item(withTitle: "Paper")!
+            menu.update()
+            guard let paper = menu.item(withTitle: "Paper"), let action = paper.action else {
+                fatalError("The focused Navigator must offer the Paper theme")
+            }
             precondition(paper.state == .off)
-            precondition(app.sendAction(paper.action!, to: paper.target, from: paper))
+            precondition(app.sendAction(action, to: paper.target, from: paper))
             await waitFor("the Navigator to apply Paper") { navigator.windowTheme?.selected == "paper" }
             precondition(session.windowTheme?.selected == "muxdeck")
-            view.delegate?.menuNeedsUpdate?(view)
+            menu.update()
             precondition(menu.item(withTitle: "Paper")?.state == .on)
 
             session.window.makeKeyAndOrderFront(nil)
             await waitFor("the session window to take focus") { app.keyWindow === session.window }
-            view.delegate?.menuNeedsUpdate?(view)
+            menu.update()
             precondition(menu.item(withTitle: "Muxdeck dark")?.state == .on)
             precondition(menu.item(withTitle: "Paper")?.state == .off)
             navigator.window.close()
