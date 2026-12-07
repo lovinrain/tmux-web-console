@@ -1,0 +1,113 @@
+import AppKit
+import WebKit
+
+@main
+struct MacAppSmoke {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        let server = MuxdeckServer("http://127.0.0.1:57483/mux/")!
+        let profile = "io.github.lovinrain.Muxdeck.MacAppSmoke.\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: profile)!
+        let delegate = AppDelegate(server: server, preferences: preferences)
+        delegate.installMenus()
+        guard let view = app.mainMenu?.items.compactMap(\.submenu).first(where: { $0.title == "View" }),
+              let menu = view.item(withTitle: "Window Theme")?.submenu else {
+            fatalError("The View menu must contain Window Theme")
+        }
+
+        Task { @MainActor in
+            app.activate(ignoringOtherApps: true)
+            let pair = UUID()
+            let session = delegate.openWindow(server: server, url: URL(string: "?window=session", relativeTo: server.url)?.absoluteURL,
+                                              presentation: .sessions(pair))
+            await waitFor("the session window to report its theme") { session.windowTheme?.selected == "muxdeck" }
+            let navigator = delegate.openWindow(server: server, url: URL(string: "?window=navigator", relativeTo: server.url)?.absoluteURL,
+                                                presentation: .navigator(pair))
+            await waitFor("the Navigator to report its theme") {
+                navigator.windowTheme?.selected == "muxdeck"
+            }
+            navigator.window.makeKeyAndOrderFront(nil)
+            await waitFor("the Navigator's menu to become active") {
+                app.keyWindow === navigator.window && menu.item(withTitle: "Muxdeck dark")?.state == .on
+            }
+            guard let paper = menu.item(withTitle: "Paper"), let action = paper.action else {
+                fatalError("The focused Navigator must offer the Paper theme")
+            }
+            precondition(paper.state == .off)
+            precondition(app.sendAction(action, to: paper.target, from: paper))
+            await waitFor("the Navigator to apply Paper") {
+                navigator.windowTheme?.selected == "paper" && menu.item(withTitle: "Paper")?.state == .on
+            }
+            precondition(session.windowTheme?.selected == "muxdeck")
+
+            session.window.makeKeyAndOrderFront(nil)
+            await waitFor("the session window's menu to become active") {
+                app.keyWindow === session.window && menu.item(withTitle: "Muxdeck dark")?.state == .on
+            }
+            precondition(menu.item(withTitle: "Paper")?.state == .off)
+            navigator.window.close()
+            precondition(session.presentation.pair == nil && session.windowTheme?.selected == "muxdeck")
+            print("The Window Theme menu updates only the focused window and follows focus.")
+            await checkServers(app: app, delegate: delegate, preferences: preferences, existing: session)
+            preferences.removePersistentDomain(forName: profile)
+            app.terminate(nil)
+        }
+        app.run()
+    }
+
+    @MainActor private static func checkServers(app: NSApplication, delegate: AppDelegate,
+                                                preferences: UserDefaults, existing: BrowserWindow) async {
+        guard let servers = app.mainMenu?.item(withTitle: "Server")?.submenu,
+              let hosted = servers.item(withTitle: "LA (la.99818888.xyz)"),
+              let local = servers.item(withTitle: "Localhost (port 7683)"),
+              let custom = servers.item(withTitle: "Custom Server…") else {
+            fatalError("The Server menu must offer LA, localhost, and a custom address")
+        }
+        precondition(hosted.keyEquivalent == "1" && local.keyEquivalent == "2" && custom.keyEquivalent == "l")
+        precondition(hosted.keyEquivalentModifierMask == [.command, .option]
+                     && local.keyEquivalentModifierMask == [.command, .option]
+                     && custom.keyEquivalentModifierMask == .command)
+        precondition(delegate.validateMenuItem(hosted) && hosted.state == .on)
+        precondition(delegate.validateMenuItem(local) && local.state == .off)
+
+        let existingURL = existing.webView.url
+        precondition(app.sendAction(local.action!, to: local.target, from: local))
+        let redirected = URL(string: "http://localhost:7683/mux/session/example/")!
+        await waitFor("the localhost preset to follow its base path redirect") {
+            (app.keyWindow?.contentView as? WKWebView)?.url == redirected
+        }
+        precondition(MuxdeckServer.localhost.isWorkspacePage(redirected))
+        precondition(!MuxdeckServer.localhost.isWorkspacePage(URL(string: redirected.absoluteString + "?ephemeral=1")!))
+        precondition(existing.window.isVisible && existing.webView.url == existingURL)
+        precondition(delegate.validateMenuItem(local) && local.state == .on)
+
+        precondition(!delegate.openCustomServer(address: "file:///tmp/muxdeck/"))
+        precondition(!delegate.openCustomServer(address: "https://name:password@example.test/mux/"))
+        precondition(delegate.validateMenuItem(local) && local.state == .on)
+        precondition(delegate.openCustomServer(address: "  http://localhost:57483/mux  "))
+        let customURL = "http://localhost:57483/mux/"
+        await waitFor("the custom server window") { app.keyWindow?.subtitle == customURL }
+        precondition(delegate.validateMenuItem(custom) && custom.state == .on)
+
+        let reopened = AppDelegate(server: existing.server, preferences: preferences)
+        reopened.installMenus()
+        let file = app.mainMenu?.item(withTitle: "File")?.submenu
+        let newWindow = file?.item(withTitle: "New Window")
+        guard let newWindow, let action = newWindow.action else { fatalError("Missing New Window command") }
+        let customWindow = app.keyWindow
+        precondition(app.sendAction(action, to: newWindow.target, from: newWindow))
+        await waitFor("a new window using the remembered custom address") {
+            app.keyWindow !== customWindow && app.keyWindow?.subtitle == customURL
+        }
+        print("The Server shortcuts open separate windows and the custom address is remembered.")
+    }
+
+    @MainActor private static func waitFor(_ name: String, condition: () -> Bool) async {
+        for _ in 0..<200 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        fatalError("Timed out waiting for \(name)")
+    }
+}

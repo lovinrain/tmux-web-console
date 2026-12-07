@@ -25,6 +25,7 @@ enum WorkspaceWindow {
 }
 
 struct MuxdeckServer {
+    static let localhost = MuxdeckServer("http://localhost:7683/")!
     let url: URL
 
     init?(_ address: String) {
@@ -51,21 +52,41 @@ struct MuxdeckServer {
         return prefix.isEmpty || path == "/" + prefix || path.hasPrefix("/" + prefix + "/")
     }
 
+    func isWorkspacePage(_ page: URL) -> Bool {
+        guard contains(page), let parts = URLComponents(url: page.standardized, resolvingAgainstBaseURL: false),
+              parts.queryItems?.contains(URLQueryItem(name: "ephemeral", value: "1")) != true else { return false }
+        let baseDepth = url.path.split(separator: "/").count
+        let route = parts.percentEncodedPath.split(separator: "/").dropFirst(baseDepth)
+        if baseDepth > 0 {
+            return route.count >= 2 && (route.first == "session" || route.first == "panes")
+        }
+        // A root address can redirect to the installation's base path.
+        return parts.percentEncodedPath.range(of: #"/(session/[^/]+(/recents)?|panes/[^/]+)/?$"#,
+                                               options: .regularExpression) != nil
+    }
+
     private var defaultPort: Int { url.scheme == "https" ? 443 : 80 }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private let server: MuxdeckServer
+    private static let selectedServerKey = "selectedServerURL"
+    private static let customServerKey = "customServerURL"
+    private let hostedServer: MuxdeckServer
+    private let preferences: UserDefaults
     private var browsers: [BrowserWindow] = []
     private let windowThemeMenu = NSMenu(title: "Window Theme")
+    private var selectedServer: MuxdeckServer {
+        preferences.string(forKey: Self.selectedServerKey).flatMap(MuxdeckServer.init) ?? hostedServer
+    }
     private var currentBrowser: BrowserWindow? {
         guard let focusedWindow = NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
         return browsers.first { $0.window === focusedWindow || $0.window.attachedSheet === focusedWindow }
     }
 
-    init(server: MuxdeckServer) {
-        self.server = server
+    init(server: MuxdeckServer, preferences: UserDefaults = .standard) {
+        hostedServer = server
+        self.preferences = preferences
         super.init()
     }
 
@@ -82,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @discardableResult
     func openWindow(
+        server: MuxdeckServer,
         url: URL?,
         presentation: WorkspaceWindow = .combined,
         configuration: WKWebViewConfiguration? = nil
@@ -104,7 +126,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func newWindow(_ sender: Any?) {
-        openWindow(url: server.url)
+        let server = selectedServer
+        openWindow(server: server, url: server.url)
+    }
+
+    @objc private func openPreset(_ item: NSMenuItem) {
+        guard let server = item.representedObject as? MuxdeckServer else { return }
+        selectServer(server)
+    }
+
+    @objc private func openCustomServer(_ sender: Any?) {
+        let prompt = NSAlert()
+        prompt.messageText = "Open Custom Muxdeck Server"
+        prompt.informativeText = "Enter the console URL, including its base path if it has one. This server will open in a new window and be used when you next launch Muxdeck."
+        prompt.addButton(withTitle: "Open")
+        prompt.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: preferences.string(forKey: Self.customServerKey)
+                                ?? selectedServer.url.absoluteString)
+        field.placeholderString = "https://your-server.example/mux/"
+        field.frame.size = NSSize(width: 350, height: 24)
+        prompt.accessoryView = field
+        prompt.window.initialFirstResponder = field
+        while prompt.runModal() == .alertFirstButtonReturn {
+            if openCustomServer(address: field.stringValue) { return }
+            prompt.informativeText = "Enter an HTTPS console URL or an HTTP URL on localhost. Include the console's base path when needed."
+        }
+    }
+
+    func openCustomServer(address: String) -> Bool {
+        guard let server = MuxdeckServer(address) else { return false }
+        preferences.set(server.url.absoluteString, forKey: Self.customServerKey)
+        selectServer(server)
+        return true
+    }
+
+    private func selectServer(_ server: MuxdeckServer) {
+        preferences.set(server.url.absoluteString, forKey: Self.selectedServerKey)
+        openWindow(server: server, url: server.url)
     }
 
     @objc private func toggleSplit(_ sender: Any?) {
@@ -118,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard browser.canSplit, let url = browser.webView.url else { return }
         let pair = UUID()
         browser.setPresentation(.sessions(pair))
-        let navigator = openWindow(url: url, presentation: .navigator(pair))
+        let navigator = openWindow(server: browser.server, url: url, presentation: .navigator(pair))
         if let screen = browser.window.screen,
            let other = NSScreen.screens.first(where: { $0 !== screen }) {
             let area = other.visibleFrame.insetBy(dx: 24, dy: 24)
@@ -161,6 +219,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.title = paired ? "Join Workspace Windows" : "Split Workspace Across Windows"
             return paired || currentBrowser?.canSplit == true
         }
+        if item.action == #selector(openPreset(_:)), let server = item.representedObject as? MuxdeckServer {
+            item.state = server.url == selectedServer.url ? .on : .off
+        } else if item.action == #selector(openCustomServer(_:)) {
+            let url = selectedServer.url
+            item.state = url == hostedServer.url || url == MuxdeckServer.localhost.url ? .off : .on
+        }
         return item.action != #selector(reload(_:)) || currentBrowser != nil
     }
 
@@ -173,10 +237,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             menuBar.addItem(item)
             return menu
         }
-        func command(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String, shift: Bool = false) {
+        @discardableResult
+        func command(_ menu: NSMenu, _ title: String, _ action: Selector, _ key: String,
+                     modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
             item.target = self
-            item.keyEquivalentModifierMask = shift ? [.command, .shift] : [.command]
+            item.keyEquivalentModifierMask = modifiers
+            return item
         }
         let app = menu("Muxdeck")
         app.addItem(withTitle: "About Muxdeck", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
@@ -201,8 +268,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         refreshWindowThemeMenu()
         command(view, "Reload", #selector(reload(_:)), "r")
         view.addItem(withTitle: "Toggle Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
+        let servers = menu("Server")
+        command(servers, "LA (la.99818888.xyz)", #selector(openPreset(_:)), "1", modifiers: [.command, .option])
+            .representedObject = hostedServer
+        command(servers, "Localhost (port 7683)", #selector(openPreset(_:)), "2", modifiers: [.command, .option])
+            .representedObject = MuxdeckServer.localhost
+        servers.addItem(.separator())
+        command(servers, "Custom Server…", #selector(openCustomServer(_:)), "l")
         let window = menu("Window")
-        command(window, "Split Workspace Across Windows", #selector(toggleSplit(_:)), "d", shift: true)
+        command(window, "Split Workspace Across Windows", #selector(toggleSplit(_:)), "d", modifiers: [.command, .shift])
         window.addItem(.separator())
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
@@ -211,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 }
 
-#if !MUXDECK_WINDOW_THEME_TEST
+#if !MUXDECK_MAC_APP_TEST
 @main
 struct MuxdeckApp {
     @MainActor static func main() {

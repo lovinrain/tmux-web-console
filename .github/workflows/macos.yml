@@ -30,7 +30,7 @@ jobs:
           xcrun lipo "$app/Contents/MacOS/Muxdeck" -verify_arch arm64 x86_64
           plutil -lint "$app/Contents/Info.plist"
           test "$(plutil -extract MuxdeckServerURL raw -o - "$app/Contents/Info.plist")" = 'https://la.99818888.xyz/mux/'
-      - name: Smoke-test launch and window themes in WebKit
+      - name: Smoke-test launch, server selection and window themes
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/muxdeck-smoke"
@@ -38,18 +38,23 @@ jobs:
           ditto "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$smoke_app"
           plutil -replace MuxdeckServerURL -string 'http://127.0.0.1:57483/mux/' "$smoke_app/Contents/Info.plist"
           codesign --force --sign - "$smoke_app"
-          mkdir -p "$fixture/mux"
+          mkdir -p "$fixture/mux/session/example"
           cp desktop/macos/tests/window-theme.html "$fixture/mux/index.html"
+          cp "$fixture/mux/index.html" "$fixture/mux/session/example/index.html"
+          printf '<meta http-equiv="refresh" content="0;url=/mux/session/example/">\n' > "$fixture/index.html"
           python3 -u -m http.server 57483 --bind 127.0.0.1 --directory "$fixture" > "$fixture/server.log" 2>&1 &
           server_pid=$!
+          python3 -u -m http.server 7683 --bind 127.0.0.1 --directory "$fixture" > "$fixture/localhost.log" 2>&1 &
+          localhost_pid=$!
           app_pid=
           cleanup() {
             if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; fi
             kill "$server_pid" 2>/dev/null || true
+            kill "$localhost_pid" 2>/dev/null || true
           }
           trap cleanup EXIT
           for attempt in {1..20}; do
-            if curl -fsS 'http://127.0.0.1:57483/' >/dev/null; then break; fi
+            if curl -fsS 'http://127.0.0.1:57483/' >/dev/null && curl -fsS 'http://127.0.0.1:7683/' >/dev/null; then break; fi
             sleep 0.25
           done
           defaults write io.github.lovinrain.Muxdeck serverURL 'http://127.0.0.1:57483/previous-server/'
@@ -64,17 +69,17 @@ jobs:
           kill "$app_pid"
           wait "$app_pid" 2>/dev/null || true
           app_pid=
-          test_app="$RUNNER_TEMP/WindowThemeTest.app"
+          test_app="$RUNNER_TEMP/MacAppTest.app"
           mkdir -p "$test_app/Contents/MacOS"
           cp "$smoke_app/Contents/Info.plist" "$test_app/Contents/Info.plist"
-          plutil -replace CFBundleIdentifier -string 'io.github.lovinrain.Muxdeck.WindowThemeTest' "$test_app/Contents/Info.plist"
+          plutil -replace CFBundleIdentifier -string 'io.github.lovinrain.Muxdeck.MacAppTest' "$test_app/Contents/Info.plist"
           test_binary="$test_app/Contents/MacOS/Muxdeck"
           xcrun swiftc -target "$(uname -m)-apple-macos13.0" -parse-as-library \
             desktop/macos/MuxdeckApp.swift desktop/macos/BrowserWindow.swift \
-            desktop/macos/tests/WindowThemeSmoke.swift -o "$test_binary" \
-            -D MUXDECK_WINDOW_THEME_TEST
+            desktop/macos/tests/MacAppSmoke.swift -o "$test_binary" \
+            -D MUXDECK_MAC_APP_TEST
           codesign --force --sign - "$test_app"
-          if ! "$test_binary"; then cat "$fixture/server.log"; exit 1; fi
+          if ! "$test_binary"; then cat "$fixture/server.log" "$fixture/localhost.log"; exit 1; fi
       - name: Package the app
         run: |
           ditto -c -k --keepParent "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$RUNNER_TEMP/Muxdeck-macOS-universal.zip"

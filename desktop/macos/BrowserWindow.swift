@@ -47,6 +47,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         window.tabbingMode = .disallowed
         window.collectionBehavior = .fullScreenPrimary
         window.contentMinSize = NSSize(width: 360, height: 340)
+        window.subtitle = server.url.absoluteString
         window.contentView = webView
         window.initialFirstResponder = webView
         window.delegate = self
@@ -64,13 +65,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     }
 
     var canSplit: Bool {
-        guard let url = webView.url, server.contains(url), !webView.isLoading else { return false }
-        let base = server.url.path.split(separator: "/").count
-        let path = url.path.split(separator: "/").dropFirst(base)
-        return path.count >= 2 && (path.first == "session" || path.first == "panes")
-            && URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(
-                URLQueryItem(name: "ephemeral", value: "1")
-            ) != true
+        guard let url = webView.url, !webView.isLoading else { return false }
+        return server.isWorkspacePage(url)
     }
 
     func setPresentation(_ presentation: WorkspaceWindow) {
@@ -153,7 +149,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
         if url.absoluteString == "about:blank" || server.contains(url) {
-            return app?.openWindow(url: nil, configuration: configuration).webView
+            return app?.openWindow(server: server, url: nil, configuration: configuration).webView
         }
         openExternal(url)
         return nil

@@ -14,8 +14,22 @@ bash desktop/macos/build.sh
 open build/macos/Muxdeck.app
 ```
 
-Muxdeck opens `https://la.99818888.xyz/mux/` at launch. Sign in as usual. Windows
-share the app's sign-in through its WebKit profile.
+Muxdeck starts with `https://la.99818888.xyz/mux/`. Sign in as usual. Windows
+for the same server share the app's WebKit profile.
+
+## Choose a server
+
+Use **Server** in the macOS menu bar to open a server in a new window.
+
+| Menu item | Shortcut | Address |
+| --- | --- | --- |
+| LA (la.99818888.xyz) | ⌥⌘1 | `https://la.99818888.xyz/mux/` |
+| Localhost (port 7683) | ⌥⌘2 | `http://localhost:7683/` |
+| Custom Server… | ⌘L | Enter your console URL, including any base path |
+
+Custom addresses support HTTPS and loopback HTTP. The checked server is used
+on the next launch and for **File → New Window** (⌘N). The custom dialog
+remembers the last custom URL, and each open window keeps its own server.
 
 ## Work across windows and displays
 
