@@ -72,7 +72,7 @@
     height: 15px;
   }
 
-  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus="terminal"]:not([data-mobile-focus-shortcuts="closed"]) > .input-dock {
+  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus="terminal"]:not([data-focus-shortcuts="closed"]) > .input-dock {
     position: absolute;
     z-index: 8;
     bottom: max(12px, env(safe-area-inset-bottom, 0px));
@@ -121,11 +121,11 @@
     pointer-events: none;
   }
 
-  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus="terminal"][data-mobile-focus-shortcuts="collapsed"] > .input-dock {
+  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus="terminal"][data-focus-shortcuts="collapsed"] > .input-dock {
     width: 46px;
   }
 
-  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus-shortcuts="collapsed"] .mobile-focus-shortcuts-drag-handle {
+  .console-shell[data-mobile-terminal-focus="true"][data-focus-shortcuts="collapsed"] .mobile-focus-shortcuts-drag-handle {
     justify-content: center;
     padding: 0;
     border-bottom: 0;

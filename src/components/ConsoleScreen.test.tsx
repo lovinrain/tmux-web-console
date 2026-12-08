@@ -1973,7 +1973,7 @@ describe("ConsoleScreen session identity", () => {
     expect(focusShortcuts).toHaveTextContent("Show all buttons");
     expect(focusShortcuts).toHaveAttribute(
       "aria-controls",
-      "muxdeck-terminal-shortcuts",
+      "muxdeck-active-console-floating-buttons",
     );
     expect(focusShortcuts).toHaveAttribute("aria-expanded", "false");
     expect(shell).toHaveAttribute("data-desktop-focus-shortcuts", "false");
@@ -2204,7 +2204,7 @@ describe("ConsoleScreen session identity", () => {
     const shell = screen.getByRole("main");
     const panel = screen.getByRole("region", { name: "Terminal input" });
     const moveHandle = screen.getByRole("button", {
-      name: "Move floating button panel",
+      name: "Collapse floating button panel",
     });
     const rect = (left: number, top: number, width: number, height: number) => ({
       x: left,
@@ -2259,20 +2259,25 @@ describe("ConsoleScreen session identity", () => {
     expect(position()).toEqual(["0px", "0px"]);
 
     dispatchPointer(moveHandle, "pointerdown", 7, 200, 450);
-    expect(document.documentElement).toHaveClass("desktop-focus-shortcuts-moving");
     dispatchPointer(window, "pointermove", 8, 500, 250);
     expect(position()).toEqual(["0px", "0px"]);
+    dispatchPointer(window, "pointermove", 7, 203, 450);
+    expect(position()).toEqual(["0px", "0px"]);
+    expect(document.documentElement).not.toHaveClass("desktop-focus-shortcuts-moving");
     dispatchPointer(window, "pointermove", 7, 500, 250);
     expect(position()).toEqual(["88px", "-200px"]);
+    expect(document.documentElement).toHaveClass("desktop-focus-shortcuts-moving");
     dispatchPointer(window, "pointerup", 7, 500, 250);
     expect(document.documentElement).not.toHaveClass("desktop-focus-shortcuts-moving");
+    fireEvent.click(moveHandle, { detail: 1 });
+    expect(moveHandle).toHaveAttribute("aria-expanded", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Hide all buttons" }));
     fireEvent.click(screen.getByRole("button", { name: "Show all buttons" }));
     expect(position()).toEqual(["88px", "-200px"]);
-    fireEvent.doubleClick(screen.getByRole("button", {
-      name: "Move floating button panel",
-    }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Collapse floating button panel" }), {
+      key: "Enter",
+    });
     expect(position()).toEqual(["0px", "0px"]);
 
     fireEvent.click(screen.getByRole("button", {

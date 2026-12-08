@@ -2726,7 +2726,7 @@ test("desktop terminal focus fills the viewport without replacing the live sessi
   await expect(focusShortcuts).toHaveAttribute("aria-expanded", "false");
   await expect(focusShortcuts).toHaveAttribute(
     "aria-controls",
-    "muxdeck-terminal-shortcuts",
+    "muxdeck-active-console-floating-buttons",
   );
   await expect(exitFocus).toBeVisible();
   await expect(exitFocus).toBeInViewport();
@@ -2750,6 +2750,7 @@ test("desktop terminal focus fills the viewport without replacing the live sessi
 
   const shortcutDock = page.locator(".input-dock");
   const shortcutStrip = page.getByRole("group", { name: "Terminal input shortcuts" });
+  await expect(shortcutDock).toHaveAttribute("id", "muxdeck-active-console-floating-buttons");
   await focusShortcuts.click();
   await expect(shell).toHaveAttribute("data-desktop-focus-shortcuts", "true");
   await expect(focusShortcuts).toHaveAccessibleName("Hide all buttons");
@@ -2757,7 +2758,7 @@ test("desktop terminal focus fills the viewport without replacing the live sessi
   await expect(shortcutDock).toBeVisible();
   await expect(shortcutDock).toHaveCSS("position", "absolute");
   const moveShortcutPanel = shortcutDock.getByRole("button", {
-    name: "Move floating button panel",
+    name: "Collapse floating button panel",
   });
   await expect(moveShortcutPanel).toBeVisible();
   await expect(moveShortcutPanel).toHaveCSS("cursor", "grab");
@@ -2828,6 +2829,32 @@ test("desktop terminal focus fills the viewport without replacing the live sessi
     .toBeCloseTo(initialPanelBox!.x, 0);
   await expect.poll(async () => (await shortcutDock.boundingBox())!.y)
     .toBeCloseTo(initialPanelBox!.y, 0);
+
+  const expandShortcutPanel = shortcutDock.getByRole("button", { name: "Expand floating button panel" });
+  await moveShortcutPanel.click({ position: { x: 18, y: 17 } });
+  await expect(expandShortcutPanel).toHaveAttribute("aria-expanded", "false");
+  await expect(shortcutDock.getByRole("button")).toHaveCount(1);
+  await expect(shortcutStrip).toBeHidden();
+  const compactBox = (await shortcutDock.boundingBox())!;
+  expect(compactBox.width).toBeLessThanOrEqual(40);
+  expect(compactBox.height).toBeLessThanOrEqual(40);
+  expect(compactBox.x).toBeCloseTo(initialPanelBox!.x, 0);
+  expect(compactBox.y + compactBox.height).toBeCloseTo(initialPanelBox!.y + initialPanelBox!.height, 0);
+
+  const compactCenter = { x: compactBox.x + compactBox.width / 2, y: compactBox.y + compactBox.height / 2 };
+  await page.mouse.move(compactCenter.x, compactCenter.y);
+  await page.mouse.down();
+  await page.mouse.move(compactCenter.x + 64, compactCenter.y - 70, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => (await expandShortcutPanel.boundingBox())!.y)
+    .toBeLessThan(compactBox.y - 60);
+  await expandShortcutPanel.click();
+  await expect(shortcutStrip).toBeVisible();
+  await moveShortcutPanel.press("Space");
+  await expect(expandShortcutPanel).toBeFocused();
+  await expandShortcutPanel.press("Space");
+  await expect(shortcutStrip).toBeVisible();
+  expect(await terminalStage.boundingBox()).toEqual({ x: 0, y: 0, width: 1440, height: 900 });
 
   const moreKeys = shortcutStrip.locator(".other-keys-toggle");
   await moreKeys.click();

@@ -290,7 +290,7 @@ const HEADER_WIDGET_SELECTOR = [
 const DESKTOP_FOCUS_SHORTCUTS_GUTTER = 12;
 const DESKTOP_FOCUS_SHORTCUTS_KEY_STEP = 16;
 const DESKTOP_FOCUS_SHORTCUTS_KEY_LARGE_STEP = 64;
-const MOBILE_FOCUS_SHORTCUTS_DRAG_THRESHOLD = 6;
+const FOCUS_SHORTCUTS_DRAG_THRESHOLD = 6;
 
 interface DesktopFocusShortcutsPosition {
   x: number;
@@ -300,7 +300,6 @@ interface DesktopFocusShortcutsPosition {
 interface DesktopFocusShortcutsDrag {
   pointerId: number;
   captureTarget: HTMLButtonElement;
-  tapToToggle: boolean;
   startClientX: number;
   startClientY: number;
   startPosition: DesktopFocusShortcutsPosition;
@@ -897,7 +896,7 @@ export function ConsoleScreen({
     MobileConsoleMode | null
   >(null);
   const [mobileTerminalFocus, setMobileTerminalFocus] = useState(false);
-  const [mobileFocusShortcuts, setMobileFocusShortcuts] = useState<
+  const [focusShortcuts, setFocusShortcuts] = useState<
     "closed" | "expanded" | "collapsed"
   >("closed");
   const [desktopCopyMode, setDesktopCopyMode] = useState(false);
@@ -931,7 +930,6 @@ export function ConsoleScreen({
   const [floatingInputPanelState, setFloatingInputPanelState] = useState<
     FloatingStagedInputPanelState
   >({ open: false, pinned: false });
-  const [desktopFocusShortcutsOpen, setDesktopFocusShortcutsOpen] = useState(false);
   const [headerTrayOpen, setHeaderTrayOpen] = useState(false);
   const [hiddenHeaderControlCount, setHiddenHeaderControlCount] = useState(0);
   const [desktopFocusShortcutsPosition, setDesktopFocusShortcutsPosition] = useState<
@@ -939,7 +937,7 @@ export function ConsoleScreen({
   >({ x: 0, y: 0 });
   const desktopFocusShortcutsPositionRef = useRef(desktopFocusShortcutsPosition);
   const desktopFocusShortcutsDragRef = useRef<DesktopFocusShortcutsDrag | null>(null);
-  const suppressMobileFocusShortcutsClick = useRef(false);
+  const suppressFocusShortcutsClick = useRef(false);
   const handledSessionShortcutRef = useRef<DesktopSessionShortcut | null>(null);
   const copyingSessionRef = useRef(false);
   const fileOpenRequestIdRef = useRef(0);
@@ -1018,11 +1016,12 @@ export function ConsoleScreen({
   const mobileDistractionFree = mobileDistractionFreeMode === activeMobileFocus;
   const mobileTerminalFocusActive = mobileLayout && mobileTerminalFocus
     && mobileTerminalDistractionFree && activeMobileFocus === "terminal" && !embedded;
-  const mobileFocusShortcutsOpen = mobileFocusShortcuts !== "closed";
-  const mobileFocusShortcutsAction = mobileFocusShortcuts === "collapsed" ? "Expand" : "Collapse";
-  const mobileFocusShortcutsDockId = `${activeConsoleId}-mobile-buttons`;
-  const floatingFocusShortcutsOpen = (desktopTerminalFocus && desktopFocusShortcutsOpen)
-    || (mobileTerminalFocusActive && mobileFocusShortcutsOpen);
+  const terminalFocusActive = desktopTerminalFocus || mobileTerminalFocusActive;
+  const focusShortcutsOpen = focusShortcuts !== "closed";
+  const focusShortcutsExpanded = focusShortcuts === "expanded";
+  const focusShortcutsAction = focusShortcutsExpanded ? "Collapse" : "Expand";
+  const focusShortcutsDockId = `${activeConsoleId}-floating-buttons`;
+  const floatingFocusShortcutsOpen = terminalFocusActive && focusShortcutsOpen;
   const visibleHistoryPanelWidth = historyPanelWidth ?? localHistoryPanelWidth;
   const memorandumCount = session?.memorandumCount ?? session?.queuedMessageCount ?? 0;
   const queuedMemorandumCount = session?.queuedMessageCount ?? 0;
@@ -1239,8 +1238,12 @@ export function ConsoleScreen({
     updateDesktopFocusShortcutsPosition({ x: 0, y: 0 });
   }, [updateDesktopFocusShortcutsPosition]);
 
-  const toggleMobileFocusShortcuts = () => {
-    setMobileFocusShortcuts((state) => state === "collapsed" ? "expanded" : "collapsed");
+  const toggleFocusShortcutsCollapsed = () => {
+    setFocusShortcuts((state) => state === "expanded" ? "collapsed" : "expanded");
+  };
+
+  const toggleFocusShortcutsVisibility = () => {
+    setFocusShortcuts((state) => state === "closed" ? "expanded" : "closed");
   };
 
   const startDesktopFocusShortcutsDrag = useCallback((
@@ -1256,15 +1259,13 @@ export function ConsoleScreen({
     if (!panel || !shell) return;
 
     event.stopPropagation();
-    if (!mobileTerminalFocusActive || event.pointerType === "touch") event.preventDefault();
-    if (!mobileTerminalFocusActive) event.currentTarget.focus();
+    if (event.pointerType === "touch") event.preventDefault();
     const panelRect = panel.getBoundingClientRect();
     const shellRect = shell.getBoundingClientRect();
-    suppressMobileFocusShortcutsClick.current = false;
-    const drag: DesktopFocusShortcutsDrag = {
+    suppressFocusShortcutsClick.current = false;
+    desktopFocusShortcutsDragRef.current = {
       pointerId: event.pointerId,
       captureTarget: event.currentTarget,
-      tapToToggle: mobileTerminalFocusActive,
       startClientX: event.clientX,
       startClientY: event.clientY,
       startPosition: desktopFocusShortcutsPositionRef.current,
@@ -1273,9 +1274,7 @@ export function ConsoleScreen({
       minDeltaY: shellRect.top + DESKTOP_FOCUS_SHORTCUTS_GUTTER - panelRect.top,
       maxDeltaY: shellRect.bottom - DESKTOP_FOCUS_SHORTCUTS_GUTTER - panelRect.bottom,
     };
-    desktopFocusShortcutsDragRef.current = drag;
-    if (!drag.tapToToggle) captureFocusShortcutsPointer(drag);
-  }, [mobileTerminalFocusActive]);
+  }, []);
 
   useEffect(() => {
     const movePanel = (event: PointerEvent) => {
@@ -1283,9 +1282,9 @@ export function ConsoleScreen({
       if (!drag || drag.pointerId !== event.pointerId) return;
       const deltaX = event.clientX - drag.startClientX;
       const deltaY = event.clientY - drag.startClientY;
-      if (drag.tapToToggle && !suppressMobileFocusShortcutsClick.current) {
-        if (Math.hypot(deltaX, deltaY) < MOBILE_FOCUS_SHORTCUTS_DRAG_THRESHOLD) return;
-        suppressMobileFocusShortcutsClick.current = true;
+      if (!suppressFocusShortcutsClick.current) {
+        if (Math.hypot(deltaX, deltaY) < FOCUS_SHORTCUTS_DRAG_THRESHOLD) return;
+        suppressFocusShortcutsClick.current = true;
         captureFocusShortcutsPointer(drag);
       }
       event.preventDefault();
@@ -1350,6 +1349,7 @@ export function ConsoleScreen({
     else if (event.key === "ArrowDown") deltaY = step;
     else if (event.key === "Home" || (event.key === "Enter" && !mobileTerminalFocusActive)) {
       event.preventDefault();
+      event.stopPropagation();
       resetDesktopFocusShortcutsPosition();
       return;
     } else return;
@@ -1368,7 +1368,7 @@ export function ConsoleScreen({
   }, [onMobileModeChange]);
 
   const showComposer = useCallback(() => {
-    setDesktopFocusShortcutsOpen(false);
+    setFocusShortcuts("closed");
     setDesktopTerminalFocus(false);
     resetDesktopFocusShortcutsPosition();
     setBarVisible("stagedInput", true);
@@ -1400,7 +1400,7 @@ export function ConsoleScreen({
   const selectMobileFocus = useCallback((focus: "overview" | MobileConsoleMode) => {
     if (ephemeral && focus === "overview") return;
     setMobileTerminalFocus(false);
-    setMobileFocusShortcuts("closed");
+    setFocusShortcuts("closed");
     setMobileDistractionFreeMode(null);
     if (focus === "overview") {
       inputBarRef.current?.blur();
@@ -1629,10 +1629,8 @@ export function ConsoleScreen({
   useEffect(() => {
     setMobileDistractionFreeMode(null);
     setMobileTerminalFocus(false);
-    setMobileFocusShortcuts("closed");
+    setFocusShortcuts("closed");
     setDesktopCopyMode(false);
-    // Keep the chosen desktop view while moving between workspace sessions.
-    setDesktopFocusShortcutsOpen(false);
     resetDesktopFocusShortcutsPosition();
     setHistoryOpen(false);
     setFilesOpen(false);
@@ -1658,10 +1656,9 @@ export function ConsoleScreen({
     if (!workspaceOverlayOpen) return;
     setMobileDistractionFreeMode(null);
     setMobileTerminalFocus(false);
-    setMobileFocusShortcuts("closed");
+    setFocusShortcuts("closed");
     setDesktopCopyMode(false);
     setDesktopTerminalFocus(false);
-    setDesktopFocusShortcutsOpen(false);
     resetDesktopFocusShortcutsPosition();
     setHistoryOpen(false);
     setFilesOpen(false);
@@ -1683,7 +1680,7 @@ export function ConsoleScreen({
   useEffect(() => {
     if (mobileLayout || !mobileTerminalFocus) return;
     setMobileTerminalFocus(false);
-    setMobileFocusShortcuts("closed");
+    setFocusShortcuts("closed");
     setMobileDistractionFreeMode(null);
     resetDesktopFocusShortcutsPosition();
   }, [mobileLayout, mobileTerminalFocus, resetDesktopFocusShortcutsPosition]);
@@ -1696,7 +1693,7 @@ export function ConsoleScreen({
       if (mobileQuery.matches) {
         setDesktopCopyMode(false);
         setDesktopTerminalFocus(false);
-        setDesktopFocusShortcutsOpen(false);
+        setFocusShortcuts("closed");
         setWorkspaceTransferOpen(false);
         setFilesOpen(false);
         resetDesktopFocusShortcutsPosition();
@@ -1927,7 +1924,7 @@ export function ConsoleScreen({
     resetDesktopFocusShortcutsPosition();
     setMobileDistractionFreeMode("terminal");
     setMobileTerminalFocus(true);
-    setMobileFocusShortcuts("expanded");
+    setFocusShortcuts("expanded");
   }, [embedded, mobileLayout, resetDesktopFocusShortcutsPosition, selectMobileFocus]);
   const toggleMobileInputDistractionFree = useCallback(() => {
     const next = mobileDistractionFreeMode !== "input";
@@ -1953,7 +1950,7 @@ export function ConsoleScreen({
     setTerminateTarget(null);
     setMessagesOpen(false);
     setSnippetsOpen(false);
-    setDesktopFocusShortcutsOpen(false);
+    setFocusShortcuts("closed");
     resetDesktopFocusShortcutsPosition();
     setDesktopTerminalFocus(true);
     window.requestAnimationFrame(() => terminalRef.current?.focus());
@@ -1964,7 +1961,7 @@ export function ConsoleScreen({
     return true;
   }, [revealAndFocusComposer]);
   const exitDesktopTerminalFocus = useCallback(() => {
-    setDesktopFocusShortcutsOpen(false);
+    setFocusShortcuts("closed");
     setDesktopTerminalFocus(false);
     resetDesktopFocusShortcutsPosition();
     window.requestAnimationFrame(() => terminalRef.current?.focus());
@@ -2479,10 +2476,10 @@ export function ConsoleScreen({
       data-mobile-focus={activeMobileFocus}
       data-mobile-distraction-free={mobileDistractionFree ? "true" : "false"}
       data-mobile-terminal-focus={mobileTerminalFocusActive ? "true" : "false"}
-      data-mobile-focus-shortcuts={mobileFocusShortcuts}
+      data-focus-shortcuts={focusShortcuts}
       data-desktop-copy-mode={desktopCopyMode ? "true" : "false"}
       data-desktop-focus={desktopTerminalFocus ? "true" : "false"}
-      data-desktop-focus-shortcuts={desktopFocusShortcutsOpen ? "true" : "false"}
+      data-desktop-focus-shortcuts={desktopTerminalFocus && focusShortcutsOpen ? "true" : "false"}
       data-console-header-tray={headerTrayOpen ? "true" : "false"}
       data-header-visible={headerVisible ? "true" : "false"}
       data-scroll-agent={scrollAgentKind}
@@ -3271,9 +3268,9 @@ export function ConsoleScreen({
         </nav>
         {mobileTerminalFocusActive && <MobileTerminalFocusControls
           terminalControlId={activeConsoleId}
-          shortcutsControlId={mobileFocusShortcutsDockId}
-          shortcutsOpen={mobileFocusShortcutsOpen}
-          onToggleShortcuts={() => setMobileFocusShortcuts((state) => state === "closed" ? "expanded" : "closed")}
+          shortcutsControlId={focusShortcutsDockId}
+          shortcutsOpen={focusShortcutsOpen}
+          onToggleShortcuts={toggleFocusShortcutsVisibility}
           onInput={() => selectMobileFocus("input")}
           onExit={() => selectMobileFocus("terminal")}
         />}
@@ -3365,24 +3362,24 @@ export function ConsoleScreen({
             <button
               type="button"
               className="desktop-terminal-focus-shortcuts"
-              aria-label={desktopFocusShortcutsOpen
+              aria-label={focusShortcutsOpen
                 ? "Hide all buttons"
                 : "Show all buttons"}
-              aria-controls={shortcutsControlId}
-              aria-expanded={desktopFocusShortcutsOpen}
-              title={desktopFocusShortcutsOpen
+              aria-controls={focusShortcutsDockId}
+              aria-expanded={focusShortcutsOpen}
+              title={focusShortcutsOpen
                 ? "Hide the floating terminal shortcut panel"
                 : "Show all bottom terminal shortcuts in a floating panel"}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
-                setDesktopFocusShortcutsOpen((open) => !open);
-                if (desktopFocusShortcutsOpen) {
+                toggleFocusShortcutsVisibility();
+                if (focusShortcutsOpen) {
                   window.requestAnimationFrame(() => terminalRef.current?.focus());
                 }
               }}
             >
               <KeyboardIcon />
-              <span>{desktopFocusShortcutsOpen ? "Hide all buttons" : "Show all buttons"}</span>
+              <span>{focusShortcutsOpen ? "Hide all buttons" : "Show all buttons"}</span>
             </button>
             <button
               type="button"
@@ -3416,7 +3413,7 @@ export function ConsoleScreen({
         sessionName={sessionName}
         sessionId={session?.id}
         idScope={idScope}
-        dockId={mobileTerminalFocusActive ? mobileFocusShortcutsDockId : undefined}
+        dockId={terminalFocusActive ? focusShortcutsDockId : undefined}
         terminalControlId={activeConsoleId}
         enabled={connection === "live"}
         additionalShortcuts={!mobileLayout && !desktopTerminalFocus && !ephemeral && session
@@ -3428,9 +3425,9 @@ export function ConsoleScreen({
           terminalRef.current?.focus();
         }}
         shortcutsVisible={
-          mobileTerminalFocusActive ? mobileFocusShortcuts === "expanded" : visibleBars.shortcuts
-          || visibleMobileMode === "input"
-          || (desktopTerminalFocus && desktopFocusShortcutsOpen)
+          mobileTerminalFocusActive || floatingFocusShortcutsOpen
+            ? focusShortcutsExpanded
+            : visibleBars.shortcuts || visibleMobileMode === "input"
         }
         shortcutPanelHeader={floatingFocusShortcutsOpen ? (
           <button
@@ -3438,40 +3435,37 @@ export function ConsoleScreen({
             className={mobileTerminalFocusActive
               ? "desktop-focus-shortcuts-drag-handle mobile-focus-shortcuts-drag-handle"
               : "desktop-focus-shortcuts-drag-handle"}
-            aria-label={mobileTerminalFocusActive
-              ? `${mobileFocusShortcutsAction} floating button panel`
-              : "Move floating button panel"}
-            aria-controls={mobileTerminalFocusActive ? shortcutsControlId : undefined}
-            aria-expanded={mobileTerminalFocusActive ? mobileFocusShortcuts === "expanded" : undefined}
+            aria-label={`${focusShortcutsAction} floating button panel`}
+            aria-controls={shortcutsControlId}
+            aria-expanded={focusShortcutsExpanded}
             title={mobileTerminalFocusActive
-              ? `${mobileFocusShortcutsAction} buttons. Drag to move.`
-              : "Drag to move. Use arrow keys; hold Shift for larger steps. Enter resets the position."}
+              ? `${focusShortcutsAction} buttons. Drag to move.`
+              : `${focusShortcutsAction} buttons with a click or Space. Drag or use arrow keys to move. Enter resets.`}
             onPointerDown={startDesktopFocusShortcutsDrag}
-            onPointerUp={mobileTerminalFocusActive ? (event) => {
-              if (event.pointerType !== "touch" || suppressMobileFocusShortcutsClick.current
+            onPointerUp={(event) => {
+              if (event.pointerType !== "touch" || suppressFocusShortcutsClick.current
                 || desktopFocusShortcutsDragRef.current?.pointerId !== event.pointerId) return;
               // A touch release can arrive without a synthesized click after dragging.
-              suppressMobileFocusShortcutsClick.current = true;
-              toggleMobileFocusShortcuts();
-            } : undefined}
+              suppressFocusShortcutsClick.current = true;
+              toggleFocusShortcutsCollapsed();
+            }}
             onLostPointerCapture={(event) => {
               if (event.target === event.currentTarget) {
                 finishDesktopFocusShortcutsDrag(event.pointerId, false);
               }
             }}
-            onClick={mobileTerminalFocusActive ? (event) => {
-              if (event.detail > 0 && suppressMobileFocusShortcutsClick.current) return;
-              toggleMobileFocusShortcuts();
-            } : undefined}
-            onDoubleClick={mobileTerminalFocusActive ? undefined : resetDesktopFocusShortcutsPosition}
+            onClick={(event) => {
+              if (event.detail > 0 && suppressFocusShortcutsClick.current) return;
+              toggleFocusShortcutsCollapsed();
+            }}
             onKeyDown={moveDesktopFocusShortcutsFromKeyboard}
           >
             <MoveIcon />
-            {(!mobileTerminalFocusActive || mobileFocusShortcuts === "expanded") && (
+            {focusShortcutsExpanded && (
               <span>{mobileTerminalFocusActive ? "Move buttons" : "Move panel"}</span>
             )}
-            {!mobileTerminalFocusActive && <span className="desktop-focus-shortcuts-drag-hint" aria-hidden="true">
-              Drag / arrows <kbd>Enter</kbd> resets
+            {focusShortcutsExpanded && !mobileTerminalFocusActive && <span className="desktop-focus-shortcuts-drag-hint" aria-hidden="true">
+              Click to collapse · Drag / arrows · <kbd>Enter</kbd> resets
             </span>}
           </button>
         ) : undefined}

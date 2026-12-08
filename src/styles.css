@@ -13664,7 +13664,7 @@ button[data-hold-scroll="true"] {
     position: absolute;
     z-index: 8;
     bottom: max(12px, env(safe-area-inset-bottom, 0px));
-    left: 50%;
+    left: max(12px, calc(50% - 540px));
     display: flex !important;
     width: min(1080px, calc(100% - 24px));
     max-height: min(52vh, 400px);
@@ -13677,7 +13677,7 @@ button[data-hold-scroll="true"] {
     backdrop-filter: blur(14px);
     scrollbar-color: #56614f transparent;
     transform: translate(
-      calc(-50% + var(--desktop-focus-shortcuts-x, 0px)),
+      var(--desktop-focus-shortcuts-x, 0px),
       var(--desktop-focus-shortcuts-y, 0px)
     );
     animation: fade-in 130ms ease-out both;
@@ -13725,6 +13725,24 @@ button[data-hold-scroll="true"] {
     height: 15px;
     flex: 0 0 auto;
     color: var(--cyan);
+    pointer-events: none;
+  }
+
+  .console-shell[data-desktop-focus="true"][data-focus-shortcuts="collapsed"]
+    > .input-dock {
+    width: 36px;
+  }
+
+  .console-shell[data-desktop-focus="true"][data-focus-shortcuts="collapsed"]
+    > .input-dock > .desktop-focus-shortcuts-drag-handle {
+    justify-content: center;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .desktop-focus-shortcuts-drag-handle:focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: -2px;
   }
 
   .desktop-focus-shortcuts-drag-hint {
