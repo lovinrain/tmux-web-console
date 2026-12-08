@@ -2184,6 +2184,14 @@ export function ConsoleScreen({
     keyboardShortcutsEnabled,
     pane,
   ]);
+  const saveSessionTitle = useCallback(async (title: string) => {
+    if (!session) throw new Error("This tmux session is no longer available.");
+    const customTitle = await updateSessionTitle(sessionName, title);
+    setLoadedSession((current) => current?.name === sessionName
+      ? { ...current, customTitle }
+      : current);
+    onSessionUpdate?.({ ...session, customTitle });
+  }, [onSessionUpdate, session, sessionName]);
   const saveSessionDetails = useCallback(async (title: string, tags: SessionTag[]) => {
     if (!session) return;
     let updatedSession = session;
@@ -2197,12 +2205,7 @@ export function ConsoleScreen({
         : current);
       onSessionUpdate?.(updatedSession);
     } else if (titleChanged) {
-      const customTitle = await updateSessionTitle(sessionName, title);
-      updatedSession = { ...updatedSession, customTitle };
-      setLoadedSession((current) => current?.name === sessionName
-        ? { ...current, customTitle }
-        : current);
-      onSessionUpdate?.(updatedSession);
+      await saveSessionTitle(title);
     } else if (tagsChanged) {
       const savedTags = await updateSessionTags(sessionName, tags);
       updatedSession = { ...updatedSession, tags: savedTags };
@@ -2212,7 +2215,7 @@ export function ConsoleScreen({
       onSessionUpdate?.(updatedSession);
     }
     setTitleEditorOpen(false);
-  }, [onSessionUpdate, session, sessionName]);
+  }, [onSessionUpdate, saveSessionTitle, session, sessionName]);
   const updateMemorandumCounts = useCallback((counts: { total: number; queued: number }) => {
     if (!session) return;
     const updatedSession = {
@@ -2250,7 +2253,9 @@ export function ConsoleScreen({
     });
   }, [memorandumCount, queuedMemorandumCount, session, updateMemorandumCounts]);
   const saveSessionName = useCallback(async (name: string) => {
-    if (!session) throw new Error("This tmux session is no longer available.");
+    if (!session || sessionNameRef.current !== sessionName) {
+      throw new Error("This tmux session is no longer available.");
+    }
     const visibleDraft = inputBarRef.current?.getDraft() ?? "";
     const result = await renameSession(sessionName, name);
     handoffRenamedSessionDraft(sessionName, result.session, session.id, visibleDraft);
@@ -3586,8 +3591,10 @@ export function ConsoleScreen({
       {!workspaceOverlayOpen && renameEditorOpen && session && (
         <SessionRenameDialog
           sessionName={session.name}
+          customTitle={session.customTitle}
           onClose={() => setRenameEditorOpen(false)}
           onRename={saveSessionName}
+          onSaveTitle={saveSessionTitle}
         />
       )}
       {!workspaceOverlayOpen

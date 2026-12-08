@@ -60,10 +60,11 @@ function tabCountLabel(count: number): string {
 
 export function SessionWorkspaceTransferDialog(props: SessionWorkspaceTransferDialogProps) {
   const [renameTarget, setRenameTarget] = useState<Session | null>(null);
-  const onRenameSession = props.onRenameSession;
+  const { onRenameSession, onUpdateSessionTitle } = props;
   if (renameTarget && onRenameSession) {
-    return <SessionRenameDialog sessionName={renameTarget.name}
+    return <SessionRenameDialog sessionName={renameTarget.name} customTitle={renameTarget.customTitle}
       onClose={() => setRenameTarget(null)}
+      onSaveTitle={onUpdateSessionTitle ? (title) => onUpdateSessionTitle(renameTarget, title) : undefined}
       onRename={async (name) => {
         await onRenameSession(renameTarget, name);
         props.onClose();

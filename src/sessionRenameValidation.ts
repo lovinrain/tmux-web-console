@@ -10,3 +10,12 @@ export function sessionRenameError(name: string): string | null {
   }
   return null;
 }
+
+export function displayTitleError(value: string): string | null {
+  const title = value.trim();
+  if (title.length > 80) return "A display title can contain at most 80 characters.";
+  if ([...title].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+    return "A display title cannot contain control characters.";
+  }
+  return null;
+}

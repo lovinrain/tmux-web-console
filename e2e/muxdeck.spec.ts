@@ -9422,7 +9422,7 @@ test("mobile memo exposes and clears queued work without touching tmux", async (
   }
 });
 
-test("native tmux rename preserves alias, workspace order, draft, and metadata", async ({
+test("rename shortcut edits the title and tmux name while preserving workspace state", async ({
   page,
   request,
 }) => {
@@ -9534,7 +9534,23 @@ test("native tmux rename preserves alias, workspace order, draft, and metadata",
     const historyLength = await page.evaluate(() => window.history.length);
     await page.keyboard.press("Control+Shift+R");
     const renameDialog = page.getByRole("dialog", { name: "Rename tmux session" });
-    await expect(renameDialog).toContainText("separate Muxdeck display title is preserved");
+    const nativeName = renameDialog.getByRole("textbox", { name: "Native tmux name" });
+    const displayTitle = renameDialog.getByRole("textbox", { name: "Muxdeck title" });
+    await expect(nativeName).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(displayTitle).toBeFocused();
+    await expect(displayTitle).toHaveValue("Rename E2E");
+    await page.keyboard.press("Shift+Tab");
+    await expect(nativeName).toBeFocused();
+    await page.keyboard.press("Tab");
+    await displayTitle.fill("Title-only E2E");
+    await page.keyboard.press("Enter");
+    await expect(renameDialog).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Title-only E2E" })).toBeVisible();
+    await expectRoute(page, `/mux/session/${sessionName}`, [sessionName, helperSession], { kind: "shells" });
+
+    await page.keyboard.press("Control+Shift+R");
+    await expect(displayTitle).toHaveValue("Title-only E2E");
     await page.setViewportSize({ width: 320, height: 300 });
     const compactDialogBox = await renameDialog.boundingBox();
     expect(compactDialogBox).not.toBeNull();
@@ -9542,9 +9558,11 @@ test("native tmux rename preserves alias, workspace order, draft, and metadata",
     expect(compactDialogBox!.y + compactDialogBox!.height).toBeLessThanOrEqual(300);
     await expect(renameDialog.getByRole("button", { name: "Rename session" })).toBeVisible();
     await page.setViewportSize({ width: 320, height: 700 });
-    await renameDialog.getByRole("textbox", { name: "Native tmux name" })
-      .fill(renamedSession);
-    await renameDialog.getByRole("button", { name: "Rename session" }).click();
+    await nativeName.fill(renamedSession);
+    await page.keyboard.press("Tab");
+    await expect(displayTitle).toBeFocused();
+    await displayTitle.fill("Renamed E2E");
+    await page.keyboard.press("Enter");
 
     await expectRoute(
       page,
@@ -9556,7 +9574,7 @@ test("native tmux rename preserves alias, workspace order, draft, and metadata",
     await expect(page.getByRole("textbox", { name: "Staged input" }))
       .toHaveValue("keep this unsent draft");
     await page.getByRole("button", { name: "Terminal", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Rename E2E" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Renamed E2E" })).toBeVisible();
     await expect(page.locator(".connection-badge")).toContainText("Live", {
       timeout: 10_000,
     });
@@ -9578,7 +9596,7 @@ test("native tmux rename preserves alias, workspace order, draft, and metadata",
       (session: { name: string }) => session.name === renamedSession,
     );
     expect(renamedRecord).toMatchObject({
-      customTitle: "Rename E2E",
+      customTitle: "Renamed E2E",
       starred: true,
       ignored: false,
     });

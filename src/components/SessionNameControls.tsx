@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon, CloseIcon, EditIcon, WindowCopyIcon } from "../icons";
-import { sessionRenameError } from "../sessionRenameValidation";
+import { displayTitleError, sessionRenameError } from "../sessionRenameValidation";
 import type { Session } from "../types";
 
 interface SessionNameControlsProps {
@@ -28,15 +28,6 @@ const fieldLabels = {
     maxLength: 80,
   },
 };
-
-function displayTitleError(value: string): string | null {
-  const title = value.trim();
-  if (title.length > 80) return "A display title can contain at most 80 characters.";
-  if ([...title].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
-    return "A display title cannot contain control characters.";
-  }
-  return null;
-}
 
 interface SessionNameFieldProps {
   field: keyof typeof fieldLabels;

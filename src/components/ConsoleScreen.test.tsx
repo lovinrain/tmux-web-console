@@ -3913,7 +3913,8 @@ describe("ConsoleScreen session identity", () => {
     const dialog = screen.getByRole("dialog", { name: "Rename tmux session" });
     expect(within(dialog).getByRole("textbox", { name: "Native tmux name" }))
       .toHaveValue("test");
-    expect(dialog).toHaveTextContent("display title is preserved");
+    expect(within(dialog).getByRole("textbox", { name: "Muxdeck title" }))
+      .toHaveValue("Display alias");
     expect(screen.queryByRole("dialog", { name: "Edit title and tags" }))
       .not.toBeInTheDocument();
     expect(fireEvent.keyDown(window, {

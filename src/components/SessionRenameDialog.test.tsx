@@ -84,11 +84,7 @@ describe("SessionRenameDialog", () => {
     expect(input).toHaveValue("current-session");
     expect(input).toHaveFocus();
     expect(submit).toBeDisabled();
-    expect(dialog).toHaveTextContent("real tmux rename");
-    expect(dialog).toHaveTextContent("separate Muxdeck display title is preserved");
-    expect(dialog).toHaveTextContent(
-      "Leading and trailing spaces are part of the name and will be preserved",
-    );
+    expect(dialog).toHaveTextContent("Renaming updates workspace tabs and the session URL");
 
     fireEvent.change(input, { target: { value: "   " } });
     expect(submit).toBeDisabled();
@@ -111,6 +107,51 @@ describe("SessionRenameDialog", () => {
     fireEvent.click(submit);
 
     await waitFor(() => expect(onRename).toHaveBeenCalledWith("  renamed/session  "));
+  });
+
+  it("clears the display title without renaming the tmux session", async () => {
+    const onRename = vi.fn(async () => {});
+    const onSaveTitle = vi.fn(async () => {});
+    const onClose = vi.fn();
+    render(<SessionRenameDialog sessionName="before" customTitle="Project title"
+      onClose={onClose} onRename={onRename} onSaveTitle={onSaveTitle} />);
+
+    const title = screen.getByRole("textbox", { name: "Muxdeck title" });
+    expect(title).toHaveValue("Project title");
+    fireEvent.change(title, { target: { value: "  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(onSaveTitle).toHaveBeenCalledExactlyOnceWith("");
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it("retries the failed field when saving a title and name together", async () => {
+    const onSaveTitle = vi.fn(async () => {}).mockRejectedValueOnce(new Error("Title store unavailable"));
+    const onRename = vi.fn(async () => {}).mockRejectedValueOnce(new Error("That name is occupied"));
+    render(<SessionRenameDialog sessionName="before" customTitle="Project title"
+      onClose={vi.fn()} onRename={onRename} onSaveTitle={onSaveTitle} />);
+
+    const name = screen.getByRole("textbox", { name: "Native tmux name" });
+    const title = screen.getByRole("textbox", { name: "Muxdeck title" });
+    fireEvent.change(name, { target: { value: "after" } });
+    fireEvent.change(title, { target: { value: "  New title  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Title store unavailable");
+    expect(title).toHaveFocus();
+    expect(onRename).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Muxdeck title saved. That name is occupied");
+    expect(name).toHaveFocus();
+    expect(onSaveTitle.mock.calls).toEqual([["New title"], ["New title"]]);
+    expect(onRename).toHaveBeenCalledExactlyOnceWith("after");
+
+    fireEvent.change(name, { target: { value: "available" } });
+    fireEvent.click(screen.getByRole("button", { name: "Rename session" }));
+    await waitFor(() => expect(onRename).toHaveBeenLastCalledWith("available"));
+    expect(onSaveTitle).toHaveBeenCalledTimes(2);
   });
 
   it("locks dismissal while a rename is saving", async () => {

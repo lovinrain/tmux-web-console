@@ -1,35 +1,42 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { acquireBodyScrollLock } from "../bodyScrollLock";
 import { CloseIcon } from "../icons";
-import { sessionRenameError } from "../sessionRenameValidation";
+import { displayTitleError, sessionRenameError } from "../sessionRenameValidation";
 
 interface SessionRenameDialogProps {
   sessionName: string;
+  customTitle?: string | null;
   onClose: () => void;
   onRename: (name: string) => Promise<void>;
+  onSaveTitle?: (title: string) => Promise<void>;
 }
 
 export function SessionRenameDialog({
   sessionName,
+  customTitle,
   onClose,
   onRename,
+  onSaveTitle,
 }: SessionRenameDialogProps) {
+  const id = useId();
   const dialogRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
-  const wasSavingRef = useRef(false);
+  const savingRef = useRef(false);
   const [draft, setDraft] = useState(sessionName);
+  const [titleDraft, setTitleDraft] = useState(customTitle ?? "");
+  const [savedTitle, setSavedTitle] = useState(customTitle ?? "");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const invalidCharacters = draft.includes(":")
-    || draft.includes(".")
-    || draft.includes("\\");
-  const trailingCommandSeparator = draft.endsWith(";");
-  const canRename = !sessionRenameError(draft)
-    && draft !== sessionName
-    && !saving;
+  const [error, setError] = useState<{ field: "name" | "title"; message: string } | null>(null);
+  const nameChanged = draft !== sessionName;
+  const title = titleDraft.trim();
+  const titleChanged = Boolean(onSaveTitle) && title !== savedTitle;
+  const nameError = nameChanged ? sessionRenameError(draft) : null;
+  const titleError = titleChanged ? displayTitleError(title) : null;
+  const canSave = (nameChanged || titleChanged) && !nameError && !titleError && !saving;
 
   useEffect(() => {
     const releaseBodyScroll = acquireBodyScrollLock();
@@ -89,23 +96,34 @@ export function SessionRenameDialog({
 
   useEffect(() => {
     if (saving) dialogRef.current?.focus();
-    else if (wasSavingRef.current) inputRef.current?.focus();
-    wasSavingRef.current = saving;
-  }, [saving]);
+    else if (error) (error.field === "name" ? inputRef : titleInputRef).current?.focus();
+  }, [error, saving]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!canRename) return;
+    if (!canSave || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
+    let field: "name" | "title" = "title";
+    let titleSaved = false;
     try {
-      await onRename(draft);
-    } catch (renameError) {
-      setError(
-        renameError instanceof Error
-          ? renameError.message
-          : "Unable to rename the tmux session",
-      );
+      if (titleChanged && onSaveTitle) {
+        // The native rename migrates title metadata to the new name.
+        await onSaveTitle(title);
+        setSavedTitle(title);
+        titleSaved = true;
+      }
+      field = "name";
+      if (nameChanged) await onRename(draft);
+      else onClose();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : field === "name"
+        ? "Unable to rename the tmux session"
+        : "Unable to save the Muxdeck title";
+      setError({ field, message: titleSaved ? `Muxdeck title saved. ${message}` : message });
+    } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -117,7 +135,7 @@ export function SessionRenameDialog({
         className="title-sheet"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="session-rename-heading"
+        aria-labelledby={`${id}-heading`}
         aria-busy={saving}
         tabIndex={-1}
         onSubmit={(event) => void submit(event)}
@@ -126,10 +144,7 @@ export function SessionRenameDialog({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <header>
-          <div>
-            <p className="eyebrow">TMUX SESSION NAME</p>
-            <h2 id="session-rename-heading">Rename tmux session</h2>
-          </div>
+          <h2 id={`${id}-heading`}>Rename tmux session</h2>
           <button
             type="button"
             className="icon-button"
@@ -140,11 +155,11 @@ export function SessionRenameDialog({
             <CloseIcon />
           </button>
         </header>
-        <div className="title-form-body">
-          <label htmlFor="session-rename-input">Native tmux name</label>
+        <div className="title-form-body session-rename-fields">
+          <label htmlFor={`${id}-name`}>Native tmux name</label>
           <input
             ref={inputRef}
-            id="session-rename-input"
+            id={`${id}-name`}
             autoFocus
             maxLength={256}
             value={draft}
@@ -153,33 +168,39 @@ export function SessionRenameDialog({
               setDraft(event.target.value);
               setError(null);
             }}
-            aria-describedby="session-rename-hint"
+            aria-describedby={`${id}-name-hint`}
+            aria-invalid={Boolean(nameError || error?.field === "name")}
           />
-          <p id="session-rename-hint">
-            This is the real tmux rename (default prefix <code>Ctrl+B</code>, then
-            {" "}<code>$</code>). It updates this workspace&apos;s tabs and URL; your
-            separate Muxdeck display title is preserved. Colons, periods, backslashes, and a
-            final semicolon are not allowed.
-            Leading and trailing spaces are part of the name and will be preserved.
+          <p id={`${id}-name-hint`}>
+            Renaming updates workspace tabs and the session URL. Spaces at the start or end are kept.
           </p>
-          {invalidCharacters && (
-            <p className="title-error" role="alert">
-              A tmux session name cannot contain a colon, period, or backslash.
-            </p>
-          )}
-          {trailingCommandSeparator && (
-            <p className="title-error" role="alert">
-              A tmux session name cannot end with a semicolon.
-            </p>
-          )}
-          {error && <p className="title-error" role="alert">{error}</p>}
+          {nameError && <p className="title-error" role="alert">{nameError}</p>}
+          {onSaveTitle && <>
+            <label htmlFor={`${id}-title`}>Muxdeck title</label>
+            <input
+              ref={titleInputRef}
+              id={`${id}-title`}
+              maxLength={80}
+              value={titleDraft}
+              disabled={saving}
+              onChange={(event) => {
+                setTitleDraft(event.target.value);
+                setError(null);
+              }}
+              aria-describedby={`${id}-title-hint`}
+              aria-invalid={Boolean(titleError || error?.field === "title")}
+            />
+            <p id={`${id}-title-hint`}>Optional display title. Clear the field to remove it.</p>
+            {titleError && <p className="title-error" role="alert">{titleError}</p>}
+          </>}
+          {error && <p className="title-error" role="alert">{error.message}</p>}
         </div>
         <div className="title-actions">
           <button type="button" className="secondary-button" onClick={onClose} disabled={saving}>
             Cancel
           </button>
-          <button type="submit" className="primary-button" disabled={!canRename}>
-            {saving ? "Renaming..." : "Rename session"}
+          <button type="submit" className="primary-button" disabled={!canSave}>
+            {titleChanged ? (saving ? "Saving..." : "Save changes") : (saving ? "Renaming..." : "Rename session")}
           </button>
         </div>
       </form>

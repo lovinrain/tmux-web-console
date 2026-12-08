@@ -14231,6 +14231,10 @@ html.history-resizing * {
   font-weight: 620;
 }
 
+.session-rename-fields > label:not(:first-child) {
+  margin-top: 14px;
+}
+
 .title-form-body input {
   display: block;
   width: 100%;
