@@ -55,6 +55,7 @@ interface InputBarProps {
   sessionName: string;
   sessionId?: string;
   idScope?: string;
+  dockId?: string;
   terminalControlId?: string;
   scrollContext?: string;
   enabled: boolean;
@@ -451,9 +452,10 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
 
   return (
     <section
+      id={props.dockId}
       className="input-dock"
       aria-label="Terminal input"
-      hidden={props.composerVisible === false && props.shortcutsVisible === false}
+      hidden={props.composerVisible === false && props.shortcutsVisible === false && !props.shortcutPanelHeader}
     >
       {props.shortcutPanelHeader}
       {/* Drafts and pending uploads belong to one session; shortcut controls stay mounted. */}

@@ -2386,12 +2386,14 @@ describe("ConsoleScreen session identity", () => {
     expect(shell).toHaveAttribute("data-desktop-focus", "false");
     expect(draft.closest(".staged-composer")).toHaveAttribute("hidden");
     const shortcuts = screen.getByRole("group", { name: "Terminal input shortcuts" });
-    expect(screen.getByRole("button", { name: "Move floating button panel" })).toBeInTheDocument();
     fireEvent.click(within(shortcuts).getByRole("button", { name: "Tab" }));
     expect(liveTerminalHandle.send).toHaveBeenCalledExactlyOnceWith("\t");
 
     const controls = screen.getByRole("group", { name: "Mobile terminal focus controls" });
+    fireEvent.click(screen.getByRole("button", { name: "Collapse floating button panel" }));
+    expect(screen.getByRole("button", { name: "Expand floating button panel" })).toBeVisible();
     fireEvent.click(within(controls).getByRole("button", { name: "Hide mobile terminal buttons" }));
+    expect(screen.queryByRole("button", { name: "Expand floating button panel" })).not.toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Terminal input shortcuts" })).not.toBeInTheDocument();
     fireEvent.click(within(controls).getByRole("button", { name: "Show mobile terminal buttons" }));
     expect(screen.getByRole("group", { name: "Terminal input shortcuts" })).toBeInTheDocument();

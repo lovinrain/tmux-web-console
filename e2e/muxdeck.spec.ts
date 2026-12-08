@@ -16,6 +16,7 @@ import {
   test,
   expect,
   type APIRequestContext,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { E2E_AUTH_PASSWORD, E2E_AUTH_USERNAME } from "./authFixture";
@@ -2967,23 +2968,50 @@ test("mobile Focus floats shortcut buttons without changing desktop focus", asyn
     await expect(controls).toBeVisible();
     await expect(panel).toHaveCSS("position", "absolute");
     await expect(panel).toBeInViewport();
-    await expect(panel.getByRole("button", { name: "Tab", exact: true })).toBeVisible();
+    const tabButton = panel.getByRole("button", { name: "Tab", exact: true });
+    await expect(tabButton).toBeVisible();
     const fullTerminal = (await terminalStage.boundingBox())!;
     const shellBox = (await shell.boundingBox())!;
+    expect(Math.abs(fullTerminal.width - shellBox.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(fullTerminal.height - shellBox.height)).toBeLessThanOrEqual(1);
     expect(Math.abs(fullTerminal.y - shellBox.y)).toBeLessThanOrEqual(1);
 
     const cdp = await mobileContext.newCDPSession(mobilePage);
+    const dragHandleUp = async (handle: Locator, distance: number) => {
+      const box = (await handle.boundingBox())!;
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove", touchPoints: [{ ...point, y: point.y - distance }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    };
+    const collapsePanel = panel.getByRole("button", { name: "Collapse floating button panel" });
+    const expandPanel = panel.getByRole("button", { name: "Expand floating button panel" });
     const beforeMove = (await panel.boundingBox())!;
-    const move = (await panel.getByRole("button", { name: "Move floating button panel" }).boundingBox())!;
-    const point = { x: move.x + 36, y: move.y + 22 };
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-    await cdp.send("Input.dispatchTouchEvent", {
-      type: "touchMove", touchPoints: [{ ...point, y: point.y - 100 }],
-    });
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await dragHandleUp(collapsePanel, 100);
     await expect.poll(async () => (await panel.boundingBox())!.y).toBeLessThan(beforeMove.y - 70);
     await mobilePage.screenshot({ path: testInfo.outputPath("mobile-focus-dark.png") });
+
+    const moveIcon = (await collapsePanel.locator("svg").boundingBox())!;
+    await mobilePage.touchscreen.tap(moveIcon.x + moveIcon.width / 2, moveIcon.y + moveIcon.height / 2);
+    await expect(expandPanel).toHaveAttribute("aria-expanded", "false");
+    await expect(panel.getByRole("button")).toHaveCount(1);
+    await expect(expandPanel).toHaveText("");
+    await expect(tabButton).toBeHidden();
+    const compactBox = (await panel.boundingBox())!;
+    expect(compactBox.width).toBeGreaterThanOrEqual(44);
+    expect(compactBox.width).toBeLessThanOrEqual(48);
+    expect(compactBox.height).toBeGreaterThanOrEqual(44);
+    expect(compactBox.height).toBeLessThanOrEqual(48);
+    expect(await terminalStage.boundingBox()).toEqual(fullTerminal);
+    await dragHandleUp(expandPanel, 72);
+    await expect.poll(async () => (await panel.boundingBox())!.y).toBeLessThan(compactBox.y - 60);
+    await expect(expandPanel).toBeInViewport();
+    await mobilePage.screenshot({ path: testInfo.outputPath("mobile-focus-collapsed.png") });
+    await expandPanel.tap();
+    await expect(collapsePanel).toHaveAttribute("aria-expanded", "true");
+    await expect(tabButton).toBeVisible();
 
     await controls.getByRole("button", { name: "Hide mobile terminal buttons" }).click();
     await expect(panel).toBeHidden();

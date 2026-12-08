@@ -18,6 +18,7 @@
   }
 
   .console-shell[data-mobile-terminal-focus="true"] > .terminal-view {
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
 
@@ -71,11 +72,11 @@
     height: 15px;
   }
 
-  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus="terminal"][data-mobile-focus-shortcuts="true"] > .input-dock {
+  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus="terminal"]:not([data-mobile-focus-shortcuts="closed"]) > .input-dock {
     position: absolute;
     z-index: 8;
     bottom: max(12px, env(safe-area-inset-bottom, 0px));
-    left: 50%;
+    left: max(12px, calc(50% - 180px));
     display: flex !important;
     width: min(360px, calc(100% - 24px));
     max-height: min(44dvh, 320px);
@@ -87,7 +88,7 @@
     border-radius: 8px;
     box-shadow: 0 8px 30px #0005;
     transform: translate(
-      calc(-50% + var(--desktop-focus-shortcuts-x, 0px)),
+      var(--desktop-focus-shortcuts-x, 0px),
       var(--desktop-focus-shortcuts-y, 0px)
     );
   }
@@ -117,6 +118,22 @@
     width: 16px;
     height: 16px;
     color: var(--cyan);
+    pointer-events: none;
+  }
+
+  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus="terminal"][data-mobile-focus-shortcuts="collapsed"] > .input-dock {
+    width: 46px;
+  }
+
+  .console-shell[data-mobile-terminal-focus="true"][data-mobile-focus-shortcuts="collapsed"] .mobile-focus-shortcuts-drag-handle {
+    justify-content: center;
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .mobile-focus-shortcuts-drag-handle:focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: -2px;
   }
 
   .console-shell[data-mobile-terminal-focus="true"] > .input-dock > .input-bar {
