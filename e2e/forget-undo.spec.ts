@@ -180,6 +180,71 @@ test("Undo after forgetting the active console restores its selection and recove
     .toEqual([forgotten.name, neighbor.name]);
 });
 
+test("the dashboard folds recovery and applies bulk actions only to checked sessions", async ({
+  page, context,
+}) => {
+  const socket = process.env.MUXDECK_PLAYWRIGHT_TMUX_SOCKET;
+  if (!socket?.startsWith("muxdeck-playwright-")) throw new Error("Bulk recovery requires an isolated tmux socket");
+  const records = seedRecoveries("dashboard-bulk", 5);
+  const [recreateFirst, recreateSecond, forgetFirst, forgetSecond, untouched] = records;
+  const names = records.map((record) => record.name);
+  const workspace = await createWorkspace(context.request, "Browser bulk recovery", names, true);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  try {
+    await page.goto("/mux/?q=dashboard-bulk");
+    const disclosure = page.getByRole("button", { name: "Missing after restart", exact: true });
+    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    await disclosure.press("Enter");
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("checkbox", { name: "Select all", exact: true })).toBeHidden();
+    await page.reload();
+    await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    await disclosure.click();
+    await expect(page.getByRole("checkbox", { name: "Select all", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+    for (const item of [recreateFirst, recreateSecond]) {
+      await page.getByRole("checkbox", { name: `Select ${item.name}`, exact: true }).check();
+    }
+    await page.getByRole("button", { name: "Recreate selected (2)", exact: true }).click();
+    await expect(page.getByText("Recreated 2 shells.", { exact: true })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/mux/");
+    for (const item of [recreateFirst, recreateSecond]) {
+      await expect(page.getByRole("button", { name: `Open ${item.name}`, exact: true })).toBeVisible();
+    }
+
+    for (const item of [forgetFirst, forgetSecond]) {
+      await page.getByRole("checkbox", { name: `Select ${item.name}`, exact: true }).check();
+    }
+    const forget = page.getByRole("button", { name: "Forget selected (2)", exact: true });
+    await forget.click();
+    const confirmation = page.getByRole("alertdialog", { name: "Forget 2 recovery records?" });
+    await expect(confirmation.getByRole("listitem")).toHaveCount(2);
+    for (const item of [forgetFirst, forgetSecond]) {
+      await expect(confirmation.getByText(item.name, { exact: true })).toBeVisible();
+    }
+    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+    expect((await readWorkspace(context.request, workspace.id)).tabs).toEqual(names);
+    await forget.click();
+    await confirmation.getByRole("button", { name: "Forget selected", exact: true }).click();
+    await expect(page.getByText("Forgot 2 recovery records.", { exact: true })).toBeVisible();
+    await expect(recoveryCard(page, untouched.name)).toBeVisible();
+    expect((await readWorkspace(context.request, workspace.id)).tabs)
+      .toEqual([recreateFirst.name, recreateSecond.name, untouched.name]);
+
+    for (const item of [forgetSecond, forgetFirst]) {
+      await undoButton(page, item.name).click();
+      await expect(recoveryCard(page, item.name)).toBeVisible();
+    }
+    expect((await readWorkspace(context.request, workspace.id)).tabs).toEqual(names);
+  } finally {
+    for (const item of [recreateFirst, recreateSecond]) {
+      spawnSync("tmux", ["-L", socket, "kill-session", "-t", `=${item.name}`]);
+    }
+  }
+});
+
 test("the floating Undo expires after 30 seconds and forgotten entries stay removed", async ({
   page, context,
 }) => {

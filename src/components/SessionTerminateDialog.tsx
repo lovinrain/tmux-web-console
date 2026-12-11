@@ -11,6 +11,7 @@ interface SessionTerminateDialogProps {
   heading?: string;
   description?: ReactNode;
   confirmLabel?: string;
+  closeLabel?: string;
   pendingLabel?: string;
   destructive?: boolean;
 }
@@ -24,6 +25,7 @@ export function SessionTerminateDialog({
   heading = "Terminate tmux session?",
   description,
   confirmLabel = "Terminate session",
+  closeLabel = "Close terminate-session confirmation",
   pendingLabel = "Terminating...",
   destructive = true,
 }: SessionTerminateDialogProps) {
@@ -54,7 +56,7 @@ export function SessionTerminateDialog({
       releaseBodyScroll();
       const restoreTarget = restoreFocusRef.current;
       let usedFallback = false;
-      if (restoreTarget?.isConnected) restoreTarget.focus();
+      if (restoreTarget?.isConnected && !restoreTarget.matches(":disabled")) restoreTarget.focus();
       else {
         fallbackFocusRef.current?.();
         usedFallback = true;
@@ -155,7 +157,7 @@ export function SessionTerminateDialog({
             className="icon-button"
             onClick={onClose}
             disabled={terminating}
-            aria-label="Close terminate-session confirmation"
+            aria-label={closeLabel}
           >
             <CloseIcon />
           </button>

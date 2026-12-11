@@ -560,7 +560,8 @@ html[data-theme="light"] .ignored-section .session-card {
   border-color: #c9c3b8;
 }
 
-html[data-theme="light"] .session-section-header > span {
+html[data-theme="light"] .session-section-header > span,
+html[data-theme="light"] .recovery-count {
   color: #596256;
   background: #e4ded3;
 }

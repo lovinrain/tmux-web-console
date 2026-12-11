@@ -16,6 +16,7 @@ import {
   updateSessionWorkspacePin,
   updateSessionTags,
   updateSessionTitle,
+  type RecoverableSession,
   type SavedWorkspace,
 } from "../api";
 import { renderWithTheme } from "../test-utils";
@@ -1541,6 +1542,51 @@ describe("session classification", () => {
     expect(screen.queryByText("rose-ee-3")).not.toBeInTheDocument();
 
     window.history.replaceState({}, "", "/mux/");
+  });
+
+  it("recreates only selected search matches with available directories and leaves failures selected", async () => {
+    let streamOptions: Parameters<typeof subscribeToSessions>[0] | undefined;
+    window.history.replaceState({}, "", "/mux/?q=project");
+    const onOpen = vi.fn();
+    vi.mocked(listSessions).mockResolvedValue([]);
+    vi.mocked(subscribeToSessions).mockImplementation((options) => {
+      streamOptions = options;
+      return vi.fn();
+    });
+    vi.mocked(recreateSession).mockRejectedValueOnce(new Error("tmux is busy"));
+    renderWithTheme(<SessionDashboard onOpen={onOpen} />);
+
+    await waitFor(() => expect(streamOptions).toBeDefined());
+    const missing = (name: string, directoryAvailable = true): RecoverableSession => ({
+      id: name,
+      name,
+      directory: "/saved",
+      directoryAvailable,
+      agentType: null,
+      agentSessionId: null,
+      firstSeenAt: 10,
+      lastSeenAt: 20,
+    });
+    act(() => streamOptions?.onSessions([], [
+      missing("project-retry"), missing("project-ok"), missing("project-unavailable", false),
+      missing("other-session"),
+    ]));
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Recreate selected (2)" }));
+
+    expect(await screen.findByText("Recreated 1 of 2 shells.")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("project-retry — tmux is busy");
+    expect(vi.mocked(recreateSession).mock.calls).toEqual([["project-retry"], ["project-ok"]]);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: "Select project-retry" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Select project-unavailable" })).toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "Select project-ok" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Recreate selected (1)" }));
+    expect(await screen.findByText("Recreated 1 shell.")).toBeVisible();
+    expect(recreateSession).toHaveBeenLastCalledWith("project-retry");
+    expect(screen.getByRole("button", { name: "Recreate selected (0)" })).toBeDisabled();
   });
 
   it("can forget only a recovery record and disables unavailable directories", async () => {

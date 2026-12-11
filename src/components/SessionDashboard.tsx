@@ -92,6 +92,7 @@ import { TimeZoneSelect } from "./TimeZoneSelect";
 import { AgentRecoveryReference } from "./AgentRecoveryReference";
 import { SessionHistoryDialog } from "./SessionHistoryDialog";
 import { WorkLinkBadges } from "./WorkLinkBadges";
+import "./BulkSessionActionsDialog.css";
 import "./SessionWorkspaceMembership.css";
 
 interface SessionDashboardProps {
@@ -132,11 +133,13 @@ interface SessionDashboardProps {
 }
 
 type UpdateMode = "connecting" | "live" | "polling";
+type RecoveryAction = "recreate" | "forget";
 
 const VIEW_MODE_KEY = "muxdeck-session-view";
 const SORT_MODE_KEY = "muxdeck-session-sort";
 const SORT_PRIORITY_KEY = "muxdeck-session-sort-priority";
 const GROUP_MODE_KEY = "muxdeck-session-group";
+const RECOVERY_FOLDED_KEY = "muxdeck-recovery-folded";
 const STATE_GROUP_ORDER = [...SESSION_STATE_ORDER];
 const DASHBOARD_QUERY_KEYS = [
   "q",
@@ -585,6 +588,22 @@ export function SessionDashboard({
     () => new Set(),
   );
   const [recoveryBusyIds, setRecoveryBusyIds] = useState<Set<string>>(() => new Set());
+  const [recoveryExpanded, setRecoveryExpanded] = useState(() => {
+    try {
+      return window.localStorage.getItem(RECOVERY_FOLDED_KEY) !== "true";
+    } catch {
+      return true;
+    }
+  });
+  const [selectedRecoveryIds, setSelectedRecoveryIds] = useState(() => new Set<string>());
+  const [bulkRecoveryAction, setBulkRecoveryAction] = useState<RecoveryAction | null>(null);
+  const [forgetSelection, setForgetSelection] = useState<RecoverableSession[] | null>(null);
+  const [bulkRecoveryResult, setBulkRecoveryResult] = useState<{
+    summary: string;
+    failures: { id: string; name: string; message: string }[];
+  } | null>(null);
+  const recoveryToggleRef = useRef<HTMLButtonElement>(null);
+  const recoveryPanelId = useId();
   const tagFilterModeDescriptionId = useId();
   const terminatedSessionsRef = useRef<Session[]>([]);
   const editTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -696,6 +715,18 @@ export function SessionDashboard({
     () => filterRecoverableSessions(recoverableSessions, route.query),
     [recoverableSessions, route.query],
   );
+  const selectedRecoveries = visibleRecoverableSessions.filter((item) => selectedRecoveryIds.has(item.id));
+  const recreatableSelection = selectedRecoveries.filter((item) => item.directoryAvailable);
+  const allRecoveriesSelected = selectedRecoveries.length === visibleRecoverableSessions.length;
+  const recoveryBatchDisabled = bulkRecoveryAction !== null || recoveryBusyIds.size > 0;
+
+  useEffect(() => {
+    const visibleIds = new Set(visibleRecoverableSessions.map((item) => item.id));
+    setSelectedRecoveryIds((current) => {
+      const next = new Set([...current].filter((id) => visibleIds.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [visibleRecoverableSessions]);
 
   const tagVisibleSessions = useMemo(
     () => sessions.filter((session) => sessionMatchesTagFilters(session, route)),
@@ -970,18 +1001,32 @@ export function SessionDashboard({
     }
   }, [onWorkspacePinChange]);
 
-  const recreateMissingSession = useCallback(async (recovery: RecoverableSession) => {
+  const applyRecoveryAction = async (action: RecoveryAction, recovery: RecoverableSession) => {
+    let name = recovery.name;
+    if (action === "recreate") {
+      const created = await recreateSession(recovery.id);
+      name = created.name;
+    } else if (onForgetSession) {
+      await onForgetSession(recovery);
+    } else {
+      await forgetRecoverableSession(recovery.id);
+      onRecoveryForgotten?.(recovery.name);
+    }
+    setRecoverableSessions((current) => current.filter((item) => item.id !== recovery.id));
+    return name;
+  };
+
+  const changeMissingSession = async (action: RecoveryAction, recovery: RecoverableSession) => {
     setActionError(null);
+    setBulkRecoveryResult(null);
     setRecoveryBusyIds((current) => new Set(current).add(recovery.id));
     try {
-      const created = await recreateSession(recovery.id);
-      setRecoverableSessions((current) => current.filter((item) => item.id !== recovery.id));
-      onOpen(created.name);
+      const name = await applyRecoveryAction(action, recovery);
+      if (action === "recreate") onOpen(name);
+      else setWorkspaceListRefreshKey((current) => current + 1);
     } catch (recoveryError) {
       setActionError(
-        recoveryError instanceof Error
-          ? recoveryError.message
-          : "Unable to recreate the tmux session",
+        recoveryError instanceof Error ? recoveryError.message : `Unable to ${action} ${recovery.name}`,
       );
     } finally {
       setRecoveryBusyIds((current) => {
@@ -990,34 +1035,44 @@ export function SessionDashboard({
         return next;
       });
     }
-  }, [onOpen]);
+  };
 
-  const forgetMissingSession = useCallback(async (recovery: RecoverableSession) => {
+  const changeSelectedRecoveries = async (action: RecoveryAction, targets: RecoverableSession[]) => {
     setActionError(null);
-    setRecoveryBusyIds((current) => new Set(current).add(recovery.id));
-    try {
-      if (onForgetSession) {
-        await onForgetSession(recovery);
-      } else {
-        await forgetRecoverableSession(recovery.id);
-        onRecoveryForgotten?.(recovery.name);
+    setBulkRecoveryResult(null);
+    setBulkRecoveryAction(action);
+    const failures: NonNullable<typeof bulkRecoveryResult>["failures"] = [];
+    // Each forget updates the workspace and Undo snapshot used by the next one.
+    for (const recovery of targets) {
+      try {
+        await applyRecoveryAction(action, recovery);
+      } catch (error) {
+        failures.push({
+          id: recovery.id,
+          name: recovery.name,
+          message: error instanceof Error ? error.message : `Unable to ${action}`,
+        });
       }
-      setRecoverableSessions((current) => current.filter((item) => item.id !== recovery.id));
-      setWorkspaceListRefreshKey((current) => current + 1);
-    } catch (forgetError) {
-      setActionError(
-        forgetError instanceof Error
-          ? forgetError.message
-          : "Unable to forget the recovery record",
-      );
-    } finally {
-      setRecoveryBusyIds((current) => {
-        const next = new Set(current);
-        next.delete(recovery.id);
-        return next;
-      });
     }
-  }, [onForgetSession, onRecoveryForgotten]);
+    const succeeded = targets.length - failures.length;
+    const count = failures.length > 0 ? `${succeeded} of ${targets.length}` : String(succeeded);
+    const noun = action === "recreate" ? "shell" : "recovery record";
+    if (action === "forget" && succeeded > 0) setWorkspaceListRefreshKey((current) => current + 1);
+    setBulkRecoveryAction(null);
+    setBulkRecoveryResult({
+      summary: `${action === "recreate" ? "Recreated" : "Forgot"} ${count} ${noun}${targets.length === 1 ? "" : "s"}.`,
+      failures,
+    });
+  };
+
+  const toggleRecoverySection = () => {
+    setRecoveryExpanded(!recoveryExpanded);
+    try {
+      window.localStorage.setItem(RECOVERY_FOLDED_KEY, String(recoveryExpanded));
+    } catch {
+      // The disclosure still works with browser storage disabled.
+    }
+  };
 
   return (
     <main className="dashboard-shell">
@@ -1230,83 +1285,176 @@ export function SessionDashboard({
       {error && <div className="dashboard-error" role="alert">{error}</div>}
       {sessionHistoryOpen && <SessionHistoryDialog onClose={() => setSessionHistoryOpen(false)} onOpenSession={onOpen} />}
       {actionError && <div className="dashboard-error action-error" role="alert">{actionError}</div>}
+      {bulkRecoveryResult && (
+        <div className="recovery-result">
+          <p role="status">{bulkRecoveryResult.summary}</p>
+          {bulkRecoveryResult.failures.length > 0 && (
+            <ul role="alert">
+              {bulkRecoveryResult.failures.map(({ id, name, message }) => (
+                <li key={id}><strong>{name}</strong> — {message}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {recoverableSessions.length > 0 && (
         <section className="session-section recovery-section" aria-labelledby="recovery-heading">
           <header className="session-section-header">
-            <div>
-              <p className="eyebrow">RECOVERY</p>
-              <h2 id="recovery-heading"><HistoryIcon /> {recoverableSessions.some((item) => item.preArchived)
-                ? "Pre-archived and missing sessions" : "Missing after restart"}</h2>
-            </div>
-            <span>
-              {query
-                ? `${visibleRecoverableSessions.length} / ${recoverableSessions.length}`
-                : recoverableSessions.length}
-            </span>
+            <h2 id="recovery-heading">
+              <button
+                type="button"
+                className="recovery-toggle"
+                ref={recoveryToggleRef}
+                aria-controls={recoveryPanelId}
+                aria-expanded={recoveryExpanded}
+                onClick={toggleRecoverySection}
+              >
+                <HistoryIcon />
+                <span>{recoverableSessions.some((item) => item.preArchived)
+                  ? "Pre-archived and missing sessions" : "Missing after restart"}</span>
+                <span className="recovery-count" aria-hidden="true">
+                  {query
+                    ? `${visibleRecoverableSessions.length} / ${recoverableSessions.length}`
+                    : recoverableSessions.length}
+                </span>
+                <ChevronRightIcon className="recovery-chevron" />
+              </button>
+            </h2>
           </header>
-          <p className="recovery-section-copy">
-            Recreate starts a fresh detached shell at the saved directory. Agent IDs are
-            identification references only; Muxdeck never resumes an agent automatically.
-          </p>
-          {query && visibleRecoverableSessions.length === 0 && (
-            <p className="recovery-section-copy">No missing shells match this search.</p>
-          )}
-          <div className="recovery-list">
-            {visibleRecoverableSessions.map((recovery) => {
-              const busy = recoveryBusyIds.has(recovery.id);
-              return (
-                <article className="recovery-card" key={recovery.id}>
-                  <div className="recovery-card-heading">
-                    <span className={`agent-badge ${recovery.agentType ?? "shell"}`}>
-                      {agentDisplayLabel(recovery.agentType)}
-                    </span>
-                    <strong>{recovery.name}</strong>
-                    {recovery.preArchived && <span>Pre-archived</span>}
-                    <small>seen {relativeTime(recovery.lastSeenAt)}</small>
-                  </div>
-                  <p className={recovery.directoryAvailable ? "" : "unavailable"}>
-                    {recovery.directory}
-                  </p>
-                  <SessionWorkspaceMembership
-                    workspaces={workspacesBySession ? workspacesBySession.get(recovery.name) ?? [] : null}
+          <div id={recoveryPanelId} hidden={!recoveryExpanded}>
+            <p className="recovery-section-copy">
+              Recreate starts a fresh detached shell at the saved directory. Agent IDs are
+              identification references only; Muxdeck never resumes an agent automatically.
+            </p>
+            {visibleRecoverableSessions.length === 0 ? (
+              <p className="recovery-section-copy">No missing shells match this search.</p>
+            ) : (
+              <div className="recovery-bulk-actions" role="group" aria-label="Bulk recovery actions">
+                <label className="recovery-selection">
+                  <input
+                    type="checkbox"
+                    checked={allRecoveriesSelected}
+                    ref={(element) => {
+                      if (element) element.indeterminate = selectedRecoveries.length > 0 && !allRecoveriesSelected;
+                    }}
+                    disabled={recoveryBatchDisabled}
+                    onChange={(event) => setSelectedRecoveryIds(new Set(event.currentTarget.checked
+                      ? visibleRecoverableSessions.map((item) => item.id) : []))}
                   />
-                  <AgentRecoveryReference
-                    sessionName={recovery.name}
-                    agentType={recovery.agentType}
-                    agentSessionId={recovery.agentSessionId}
-                    directory={recovery.directory}
-                    compact
-                  />
-                  {!recovery.directoryAvailable && (
-                    <p className="recovery-directory-warning">
-                      The saved directory is unavailable. Restore it before recreating.
+                  Select all
+                </label>
+                {selectedRecoveries.length > 0 && <span>{selectedRecoveries.length} selected</span>}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={recoveryBatchDisabled || recreatableSelection.length === 0}
+                  onClick={() => void changeSelectedRecoveries("recreate", recreatableSelection)}
+                >
+                  {bulkRecoveryAction === "recreate" ? "Recreating…" : `Recreate selected (${recreatableSelection.length})`}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={recoveryBatchDisabled || selectedRecoveries.length === 0}
+                  onClick={() => setForgetSelection(selectedRecoveries)}
+                >
+                  {bulkRecoveryAction === "forget" ? "Forgetting…" : `Forget selected (${selectedRecoveries.length})`}
+                </button>
+              </div>
+            )}
+            <div className="recovery-list">
+              {visibleRecoverableSessions.map((recovery) => {
+                const busy = recoveryBusyIds.has(recovery.id);
+                return (
+                  <article className="recovery-card" key={recovery.id}>
+                    <div className="recovery-card-heading">
+                      <label className="recovery-select-row">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${recovery.name}`}
+                          checked={selectedRecoveryIds.has(recovery.id)}
+                          disabled={busy || bulkRecoveryAction !== null}
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            setSelectedRecoveryIds((current) => {
+                              const next = new Set(current);
+                              if (checked) next.add(recovery.id);
+                              else next.delete(recovery.id);
+                              return next;
+                            });
+                          }}
+                        />
+                      </label>
+                      <span className={`agent-badge ${recovery.agentType ?? "shell"}`}>
+                        {agentDisplayLabel(recovery.agentType)}
+                      </span>
+                      <strong>{recovery.name}</strong>
+                      {recovery.preArchived && <span>Pre-archived</span>}
+                      <small>seen {relativeTime(recovery.lastSeenAt)}</small>
+                    </div>
+                    <p className={recovery.directoryAvailable ? "" : "unavailable"}>
+                      {recovery.directory}
                     </p>
-                  )}
-                  <div className="recovery-card-actions">
-                    <button
-                      type="button"
-                      className="primary-button"
-                      disabled={busy || !recovery.directoryAvailable}
-                      onClick={() => void recreateMissingSession(recovery)}
-                    >
-                      <TerminalIcon /> {busy ? "Working..." : "Recreate shell"}
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      disabled={busy}
-                      onClick={() => void forgetMissingSession(recovery)}
-                      aria-label={`Forget recovery record for ${recovery.name}`}
-                    >
-                      <TrashIcon /> Forget
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
+                    <SessionWorkspaceMembership
+                      workspaces={workspacesBySession ? workspacesBySession.get(recovery.name) ?? [] : null}
+                    />
+                    <AgentRecoveryReference
+                      sessionName={recovery.name}
+                      agentType={recovery.agentType}
+                      agentSessionId={recovery.agentSessionId}
+                      directory={recovery.directory}
+                      compact
+                    />
+                    {!recovery.directoryAvailable && (
+                      <p className="recovery-directory-warning">
+                        The saved directory is unavailable. Restore it before recreating.
+                      </p>
+                    )}
+                    <div className="recovery-card-actions">
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={busy || bulkRecoveryAction !== null || !recovery.directoryAvailable}
+                        onClick={() => void changeMissingSession("recreate", recovery)}
+                      >
+                        <TerminalIcon /> {busy ? "Working..." : "Recreate shell"}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={busy || bulkRecoveryAction !== null}
+                        onClick={() => void changeMissingSession("forget", recovery)}
+                        aria-label={`Forget recovery record for ${recovery.name}`}
+                      >
+                        <TrashIcon /> Forget
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           </div>
         </section>
+      )}
+      {forgetSelection && (
+        <SessionTerminateDialog
+          sessionName=""
+          sessionTitle={null}
+          heading={`Forget ${forgetSelection.length} recovery ${forgetSelection.length === 1 ? "record" : "records"}?`}
+          closeLabel="Close forget confirmation"
+          confirmLabel="Forget selected"
+          pendingLabel="Forgetting…"
+          description={<>
+            <p>This removes the selected recovery records and their saved workspace tabs.</p>
+            <ul className="bulk-session-targets" aria-label="Selected sessions">
+              {forgetSelection.map(({ id, name }) => <li key={id}>{name}</li>)}
+            </ul>
+          </>}
+          onClose={() => setForgetSelection(null)}
+          onTerminate={() => changeSelectedRecoveries("forget", forgetSelection)}
+          onFallbackFocus={() => recoveryToggleRef.current?.focus()}
+        />
       )}
 
       {loading && sessions.length === 0 ? (
