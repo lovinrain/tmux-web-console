@@ -2488,11 +2488,12 @@ test("desktop Copy mode removes Copilot's right frame from the clipboard", async
   }
 });
 
-test("workspace name stays in the top-left toolbar for saved and temporary workspaces", async ({
+test("saved workspace name can be edited in the top-left toolbar with session tabs hidden", async ({
   page,
   request,
 }, testInfo) => {
   const workspaceName = "Release coordination room with a deliberately long workspace name";
+  const renamedWorkspaceName = "Release review room";
   const response = await request.post("/mux/api/workspaces", {
     data: { name: workspaceName, tabs: [sessionName], groups: [], activeSession: sessionName },
   });
@@ -2519,10 +2520,32 @@ test("workspace name stays in the top-left toolbar for saved and temporary works
     await consoleBars.getByRole("button", { name: "Session tabs", exact: true }).click();
     await expect(page.getByRole("navigation", { name: "Session workspace" })).toBeHidden();
     await expect(workspaceIdentity).toBeVisible();
+
+    const rename = workspaceIdentity.getByRole("button", { name: `Rename workspace ${workspaceName}` });
+    await rename.focus();
+    await rename.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Rename workspace" });
+    const name = dialog.getByRole("textbox", { name: "New workspace name" });
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue(workspaceName);
+    await name.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(rename).toBeFocused();
+
+    await rename.click();
+    await name.fill(renamedWorkspaceName);
+    await name.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(workspaceIdentity).toHaveText(renamedWorkspaceName);
+    await expect(page).toHaveTitle(/^Release review room - /);
+    expect(new URL(page.url()).searchParams.get("workspace")).toBe(workspace.id);
+    await page.reload();
+    await expect(workspaceIdentity).toHaveText(renamedWorkspaceName);
     await page.screenshot({ path: testInfo.outputPath("saved-workspace-top-left.png") });
 
     await page.goto(`/mux/session/${sessionName}?tab=${encodeURIComponent(sessionName)}`);
     await expect(workspaceIdentity).toHaveText("Temporary workspace");
+    await expect(workspaceIdentity.getByRole("button", { name: /Rename workspace/ })).toHaveCount(0);
     await expect(workspaceIdentity).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath("temporary-workspace-top-left.png") });
   } finally {
@@ -4932,7 +4955,7 @@ test("workspace tabs split, copy, and move into isolated browser windows", async
     splitWorkspaceId = new URL(splitPage.url()).searchParams.get("workspace") ?? "";
     expect(splitWorkspaceId).not.toBe("");
 
-    const renameSplit = splitPage.getByRole("button", {
+    const renameSplit = splitPage.getByRole("navigation", { name: "Session workspace" }).getByRole("button", {
       name: `Rename workspace ${splitWorkspaceName}`,
     });
     await expect(renameSplit).toBeVisible();

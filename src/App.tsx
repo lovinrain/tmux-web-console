@@ -5199,6 +5199,15 @@ function AppRoutes() {
           ? locationWorkspaceId
           : null}
         workspaceName={workspaceName}
+        workspaceRename={workspaceName && !workspaceBindingPending && workspacePersistenceState !== "error"
+          ? {
+            tabs: workspace.openSessions,
+            activeSession: sessionName,
+            groupCount: workspace.groups.length,
+            paneViewCount: workspacePaneLayouts.length,
+            onSave: renameCurrentWorkspace,
+          }
+          : undefined}
         headerNotes={(
           <div className="workspace-header-widgets">
             <ScopedStickyNotes

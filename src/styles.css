@@ -7942,13 +7942,39 @@ span.workspace-tab-group-toggle {
   color: var(--cyan);
 }
 
-.console-workspace-identity > strong {
+.console-workspace-identity strong {
   min-width: 0;
   overflow: hidden;
   font-size: 11px;
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.console-workspace-rename {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 24px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 3px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.console-workspace-rename:hover,
+.console-workspace-rename:focus-visible {
+  border-color: var(--cyan);
+}
+
+.console-workspace-rename > svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  color: var(--cyan);
 }
 
 .console-workspace-identity > .console-workspace-switcher {

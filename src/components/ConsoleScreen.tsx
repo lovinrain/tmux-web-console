@@ -34,6 +34,7 @@ import {
   ArchiveIcon,
   CheckIcon,
   ContractIcon,
+  EditIcon,
   ExpandIcon,
   ExternalLinkIcon,
   FolderIcon,
@@ -121,6 +122,7 @@ import { SnippetPickerDialog } from "./SnippetPickerDialog";
 import { SessionTitleDialog } from "./SessionTitleDialog";
 import { ConsoleSessionTitle } from "./ConsoleSessionTitle";
 import { SessionRenameDialog } from "./SessionRenameDialog";
+import { WorkspaceSaveDialog } from "./WorkspaceSaveDialog";
 import {
   SessionFilesPanel,
   type SessionFileOpenRequest,
@@ -161,6 +163,7 @@ interface ConsoleScreenProps {
   temporaryTerminalKey?: string;
   onTemporaryTerminalUsed?: () => void;
   workspaceName?: string | null;
+  workspaceRename?: WorkspaceRenameOptions;
   onBack: () => void;
   dashboardWindowHref?: string;
   headerNotes?: ReactNode;
@@ -354,10 +357,19 @@ function captureFocusShortcutsPointer(drag: DesktopFocusShortcutsDrag) {
   document.documentElement.classList.add("desktop-focus-shortcuts-moving");
 }
 
+interface WorkspaceRenameOptions {
+  tabs: readonly string[];
+  activeSession: string | null;
+  groupCount: number;
+  paneViewCount: number;
+  onSave: (name: string) => Promise<void>;
+}
+
 interface ConsoleBarToolbarProps {
   visibility: ConsoleBarVisibility;
   workspaceName?: string | null;
   workspaceId?: string | null;
+  workspaceRename?: WorkspaceRenameOptions;
   showWorkspaceIdentity?: boolean;
   onOpenSessionSwitcher?: () => void;
   sessionSwitcherOpen?: boolean;
@@ -439,10 +451,44 @@ function WorkspaceNewTabLink({ focus = false }: { focus?: boolean }) {
   );
 }
 
+function ConsoleWorkspaceRename({ name, workspaceId, ...rename }: WorkspaceRenameOptions & {
+  name: string;
+  workspaceId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="console-workspace-rename"
+        aria-label={`Rename workspace ${name}`}
+        aria-haspopup="dialog"
+        aria-controls="workspace-rename-dialog"
+        aria-expanded={open}
+        title={`Rename ${name}`}
+        onClick={() => setOpen(true)}
+      >
+        <strong>{name}</strong>
+        <EditIcon />
+      </button>
+      {open && (
+        <WorkspaceSaveDialog
+          {...rename}
+          variant="rename"
+          initialName={name}
+          workspaceId={workspaceId}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
 function ConsoleBarToolbar({
   visibility,
   workspaceName,
   workspaceId,
+  workspaceRename,
   showWorkspaceIdentity = false,
   onOpenSessionSwitcher,
   sessionSwitcherOpen = false,
@@ -477,7 +523,8 @@ function ConsoleBarToolbar({
   const floatingInputShortcut = directShortcutLabel(
     shortcutBindings["view-floating-input"],
   );
-  const workspaceIdentity = workspaceName?.trim()
+  const savedName = workspaceName?.trim();
+  const workspaceIdentity = savedName
     || (workspaceId ? "Opening workspace" : "Temporary workspace");
   return (
     <div
@@ -495,7 +542,14 @@ function ConsoleBarToolbar({
           title={workspaceIdentity}
         >
           <GridIcon />
-          <strong>{workspaceIdentity}</strong>
+          {workspaceId && savedName && workspaceRename ? (
+            <ConsoleWorkspaceRename
+              key={workspaceId}
+              {...workspaceRename}
+              name={savedName}
+              workspaceId={workspaceId}
+            />
+          ) : <strong>{workspaceIdentity}</strong>}
           {onOpenSessionSwitcher && (
             <button
               type="button"
@@ -723,6 +777,7 @@ export function ConsoleScreen({
   temporaryTerminalKey: providedTemporaryTerminalKey,
   onTemporaryTerminalUsed,
   workspaceName = null,
+  workspaceRename,
   onBack,
   dashboardWindowHref,
   headerNotes: providedHeaderNotes,
@@ -2322,6 +2377,7 @@ export function ConsoleScreen({
           visibility={visibleBars}
           workspaceName={workspaceName}
           workspaceId={workspaceId}
+          workspaceRename={workspaceRename}
           showWorkspaceIdentity={!embedded}
           onOpenSessionSwitcher={!mobileLayout && onOpenTabSearch
             ? () => onOpenTabSearch({ floating: true })
@@ -2513,6 +2569,7 @@ export function ConsoleScreen({
         visibility={visibleBars}
         workspaceName={workspaceName}
         workspaceId={workspaceId}
+        workspaceRename={workspaceRename}
         showWorkspaceIdentity={!embedded && !ephemeral}
         onOpenSessionSwitcher={!mobileLayout && onOpenTabSearch
           ? () => onOpenTabSearch({ floating: true })
