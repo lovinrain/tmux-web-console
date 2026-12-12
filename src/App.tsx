@@ -3144,6 +3144,12 @@ function AppRoutes() {
     switchSession(sessionName);
   };
 
+  const selectRecentSession = (sessionName: string) => {
+    if (!workspaceRef.current.openSessions.includes(sessionName)) return;
+    closeModalTabSearch();
+    switchSession(sessionName);
+  };
+
   const addSessionToWorkspace = useCallback((sessionName: string, open: boolean) => {
     const liveSession = knownSessionsRef.current.find((session) => (
       session.name === sessionName
@@ -5238,6 +5244,10 @@ function AppRoutes() {
         sessionHistoryBack={sessionNavigationHistory.previousSession}
         sessionHistoryForward={sessionNavigationHistory.nextSession}
         onNavigateSessionHistory={navigateSessionHistory}
+        recentSessions={sessionNavigationHistory.recentSessions.map((name) => ({
+          name, title: knownSessions.find((session) => session.name === name)?.customTitle,
+        }))}
+        onSelectRecentSession={selectRecentSession}
         mobileMode={mobileConsoleMode}
         onMobileModeChange={setMobileConsoleMode}
         onOpenWorkspaceOverview={sessionsOnly ? undefined : openRecents}

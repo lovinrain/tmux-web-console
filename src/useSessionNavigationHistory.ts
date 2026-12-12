@@ -6,6 +6,7 @@ interface SessionNavigationHistory {
   workspaceKey: string;
   visits: string[];
   index: number;
+  recentSessions: string[];
 }
 
 function reconcileHistory(
@@ -16,7 +17,7 @@ function reconcileHistory(
 ): SessionNavigationHistory {
   const source = history.workspaceKey === workspaceKey
     ? history
-    : { workspaceKey, visits: [], index: -1 };
+    : { workspaceKey, visits: [], index: -1, recentSessions: [] };
   const available = new Set(openSessions);
   const visits: string[] = [];
   let index = -1;
@@ -32,12 +33,19 @@ function reconcileHistory(
     if (visits.length > MAX_SESSION_VISITS) visits.shift();
     index = visits.length - 1;
   }
+  const recentSessions = source.recentSessions.filter((name) => name !== activeSession && available.has(name));
+  if (activeSession && available.has(activeSession)) {
+    recentSessions.unshift(activeSession);
+    if (recentSessions.length > MAX_SESSION_VISITS) recentSessions.pop();
+  }
   return history.workspaceKey === workspaceKey
     && history.index === index
     && history.visits.length === visits.length
     && history.visits.every((name, position) => name === visits[position])
+    && history.recentSessions.length === recentSessions.length
+    && history.recentSessions.every((name, position) => name === recentSessions[position])
     ? history
-    : { workspaceKey, visits, index };
+    : { workspaceKey, visits, index, recentSessions };
 }
 
 /** Page-local session visits, independent of tab order and browser route entries. */
@@ -47,7 +55,7 @@ export function useSessionNavigationHistory(
   openSessions: readonly string[],
 ) {
   const [history, setHistory] = useState<SessionNavigationHistory>(() => (
-    reconcileHistory({ workspaceKey, visits: [], index: -1 }, workspaceKey, activeSession, openSessions)
+    reconcileHistory({ workspaceKey, visits: [], index: -1, recentSessions: [] }, workspaceKey, activeSession, openSessions)
   ));
   const historyRef = useRef(history);
   const updateHistory = useCallback((next: SessionNavigationHistory) => {
@@ -71,10 +79,12 @@ export function useSessionNavigationHistory(
 
   const rename = useCallback((previousName: string, nextName: string) => {
     const current = historyRef.current;
-    if (!current.visits.includes(previousName)) return;
+    if (!current.visits.includes(previousName) && !current.recentSessions.includes(previousName)) return;
+    const renameVisit = (name: string) => name === previousName ? nextName : name;
     updateHistory({
       ...current,
-      visits: current.visits.map((name) => name === previousName ? nextName : name),
+      visits: current.visits.map(renameVisit),
+      recentSessions: [...new Set(current.recentSessions.map(renameVisit))],
     });
   }, [updateHistory]);
 
@@ -82,6 +92,7 @@ export function useSessionNavigationHistory(
   return {
     previousSession: inWorkspace ? history.visits[history.index - 1] ?? null : null,
     nextSession: inWorkspace ? history.visits[history.index + 1] ?? null : null,
+    recentSessions: inWorkspace ? history.recentSessions : [],
     navigate,
     rename,
   };

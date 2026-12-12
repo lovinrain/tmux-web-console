@@ -21,6 +21,93 @@
   transform: rotate(180deg);
 }
 
+.recent-session-picker {
+  box-sizing: border-box;
+  width: min(18rem, calc(100vw - 24px));
+  max-height: min(22rem, calc(100dvh - 24px));
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--paper);
+  background: var(--ink-raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 38%);
+}
+
+@media (min-width: 641px) {
+  @supports (position-area: block-end) {
+    .recent-session-picker {
+      position-area: block-end span-inline-start;
+      inset: auto;
+      align-self: start;
+      justify-self: end;
+      margin: 4px 0;
+      position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+    }
+  }
+}
+
+.recent-session-picker h2 {
+  margin: 0;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+
+.recent-session-picker ol {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-session-picker button {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.recent-session-picker button:hover,
+.recent-session-picker button:focus-visible {
+  background: var(--ink-soft);
+  border-color: var(--cyan);
+}
+
+.recent-session-picker button > span {
+  min-width: 0;
+}
+
+.recent-session-picker strong,
+.recent-session-picker small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-session-picker small {
+  color: var(--muted);
+}
+
+.recent-session-picker button > svg {
+  width: 16px;
+  flex: 0 0 auto;
+  color: var(--cyan);
+}
+
 .workspace-recents-header-actions {
   display: flex;
   flex: 0 0 auto;

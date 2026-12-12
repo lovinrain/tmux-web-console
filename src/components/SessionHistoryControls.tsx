@@ -1,4 +1,5 @@
-import { ChevronRightIcon } from "../icons";
+import { useId } from "react";
+import { CheckIcon, ChevronRightIcon, HistoryIcon } from "../icons";
 import "./SessionHistoryControls.css";
 
 export function SessionHistoryButton({
@@ -49,5 +50,48 @@ export function SessionHistoryControls({
       <SessionHistoryButton direction="forward" target={forward} onNavigate={onNavigate}
         className="icon-button session-picker-history-button" ariaLabel="Forward" />
     </div>
+  );
+}
+
+export interface RecentSessionPickerProps {
+  sessions: readonly { name: string; title?: string | null }[];
+  activeSession: string;
+  onSelect: (name: string) => void;
+}
+
+export function RecentSessionPicker({
+  sessions, activeSession, onSelect, className,
+}: RecentSessionPickerProps & { className: string }) {
+  const id = useId();
+  return (
+    <>
+      <button type="button" className={className} popoverTarget={id}
+        aria-label="Recent sessions" aria-haspopup="dialog" title="Recently accessed sessions"
+        disabled={sessions.length === 0}>
+        <HistoryIcon />
+      </button>
+      <div id={id} className="recent-session-picker" role="dialog" popover="auto"
+        aria-labelledby={`${id}-title`}
+        onToggle={(event) => {
+          if (event.newState === "open") event.currentTarget.querySelector("button")?.focus();
+        }}>
+        <h2 id={`${id}-title`}>Recent sessions</h2>
+        <ol>
+          {sessions.map(({ name, title }) => (
+            <li key={name}>
+              <button type="button" popoverTarget={id} popoverTargetAction="hide"
+                aria-current={name === activeSession ? "true" : undefined}
+                onClick={() => onSelect(name)}>
+                <span>
+                  <strong title={title || name}>{title || name}</strong>
+                  {title && title !== name && <small title={name}>{name}</small>}
+                </span>
+                {name === activeSession && <CheckIcon />}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </>
   );
 }

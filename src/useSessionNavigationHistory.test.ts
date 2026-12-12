@@ -61,6 +61,29 @@ describe("session navigation history", () => {
     expect(travel("forward")).toBe("beta");
   });
 
+  it("lists each visited tab once in most recently accessed order across history branches", () => {
+    const { result, visit, travel, update } = setup();
+    expect(result.current.recentSessions).toEqual(["alpha"]);
+    visit("beta");
+    visit("gamma");
+    travel("back");
+    expect(result.current.recentSessions).toEqual(["beta", "gamma", "alpha"]);
+    travel("forward");
+    expect(result.current.recentSessions).toEqual(["gamma", "beta", "alpha"]);
+    travel("back");
+    visit("delta");
+    expect(result.current.nextSession).toBeNull();
+    expect(result.current.recentSessions).toEqual(["delta", "beta", "gamma", "alpha"]);
+
+    act(() => {
+      result.current.rename("gamma", "renamed");
+      update({ tabs: ["alpha", "beta", "renamed", "delta"] });
+    });
+    expect(result.current.recentSessions).toEqual(["delta", "beta", "renamed", "alpha"]);
+    update({ tabs: ["alpha", "beta", "delta"] });
+    expect(result.current.recentSessions).toEqual(["delta", "beta", "alpha"]);
+  });
+
   it("removes closed tabs from both directions without changing the current visit", () => {
     const { result, visit, update, travel } = setup();
     visit("beta");
@@ -106,6 +129,7 @@ describe("session navigation history", () => {
     update({ workspace: "second" });
     expect(result.current.previousSession).toBeNull();
     expect(result.current.nextSession).toBeNull();
+    expect(result.current.recentSessions).toEqual(["beta"]);
   });
 
   it("bounds the retained history on long-lived pages", () => {

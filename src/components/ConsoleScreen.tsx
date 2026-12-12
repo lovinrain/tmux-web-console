@@ -107,7 +107,11 @@ import {
 } from "./LiveTerminal";
 import { AgentRecoveryReference } from "./AgentRecoveryReference";
 import { SessionHistoryDialog } from "./SessionHistoryDialog";
-import { SessionHistoryButton } from "./SessionHistoryControls";
+import {
+  RecentSessionPicker,
+  SessionHistoryButton,
+  type RecentSessionPickerProps,
+} from "./SessionHistoryControls";
 import { ScrollControlIcon } from "./ScrollControlIcon";
 import { ScrollButton } from "./ScrollButton";
 import { MobileTerminalFocusControls } from "./MobileTerminalFocusControls";
@@ -168,6 +172,8 @@ interface ConsoleScreenProps {
   sessionHistoryBack?: string | null;
   sessionHistoryForward?: string | null;
   onNavigateSessionHistory?: (direction: "back" | "forward") => void;
+  recentSessions?: RecentSessionPickerProps["sessions"];
+  onSelectRecentSession?: RecentSessionPickerProps["onSelect"];
   workspaceOverlayOpen?: boolean;
   mobileMode?: MobileConsoleMode;
   onMobileModeChange?: (mode: MobileConsoleMode) => void;
@@ -666,6 +672,7 @@ function SessionNavigationControls({
   back,
   forward,
   onNavigate,
+  recent,
   onOpen,
   open = false,
   shortcut,
@@ -674,6 +681,7 @@ function SessionNavigationControls({
   back?: string | null;
   forward?: string | null;
   onNavigate?: (direction: "back" | "forward") => void;
+  recent?: RecentSessionPickerProps;
   onOpen?: () => void;
   open?: boolean;
   shortcut?: string;
@@ -696,6 +704,7 @@ function SessionNavigationControls({
         </button>
       )}
       <SessionHistoryButton direction="forward" target={forward} onNavigate={onNavigate} className={historyClass} />
+      {recent && <RecentSessionPicker {...recent} className={historyClass} />}
     </div>
   );
 }
@@ -725,6 +734,8 @@ export function ConsoleScreen({
   sessionHistoryBack,
   sessionHistoryForward,
   onNavigateSessionHistory,
+  recentSessions,
+  onSelectRecentSession,
   workspaceOverlayOpen: providedWorkspaceOverlayOpen = false,
   mobileMode,
   onMobileModeChange,
@@ -1970,6 +1981,14 @@ export function ConsoleScreen({
     onNavigateSessionHistory?.(direction);
     window.requestAnimationFrame(() => terminalRef.current?.focus());
   };
+  const recentSessionPicker = recentSessions && onSelectRecentSession ? {
+    sessions: recentSessions,
+    activeSession: sessionName,
+    onSelect: (name: string) => {
+      onSelectRecentSession(name);
+      window.requestAnimationFrame(() => terminalRef.current?.focus());
+    },
+  } : undefined;
   const openTerminateEditor = useCallback(() => {
     if (!session) return;
     setTerminateTarget({
@@ -2346,6 +2365,7 @@ export function ConsoleScreen({
             <SessionNavigationControls
               back={sessionHistoryBack} forward={sessionHistoryForward}
               onNavigate={onNavigateSessionHistory ? navigateSessionHistory : undefined}
+              recent={recentSessionPicker}
               onOpen={() => onOpenTabSearch?.({ floating: true })} open={tabSearchOpen}
               shortcut={directShortcutAria(shortcutBindings["workspace-find-tab"])}
             />
@@ -2636,6 +2656,7 @@ export function ConsoleScreen({
               <SessionNavigationControls
                 back={sessionHistoryBack} forward={sessionHistoryForward}
                 onNavigate={onNavigateSessionHistory ? navigateSessionHistory : undefined}
+                recent={recentSessionPicker}
                 onOpen={showCollapsedSessionSwitcher ? () => onOpenTabSearch?.({ floating: true }) : undefined}
                 open={tabSearchOpen}
                 shortcut={directShortcutAria(shortcutBindings["workspace-find-tab"])}
@@ -3284,6 +3305,7 @@ export function ConsoleScreen({
               <SessionNavigationControls focus
                 back={sessionHistoryBack} forward={sessionHistoryForward}
                 onNavigate={onNavigateSessionHistory ? navigateSessionHistory : undefined}
+                recent={recentSessionPicker}
                 onOpen={() => onOpenTabSearch({ floating: true })} open={tabSearchOpen}
                 shortcut={directShortcutAria(shortcutBindings["workspace-find-tab"])}
               />

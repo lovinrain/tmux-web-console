@@ -3203,6 +3203,8 @@ test("session history works beside the title and in Focus without losing drafts"
     const switcher = page.getByRole("button", { name: "Switch workspace session" });
     const back = page.getByRole("button", { name: "Back to previous session" });
     const forward = page.getByRole("button", { name: "Forward to next session" });
+    const recent = page.getByRole("button", { name: "Recent sessions", exact: true });
+    const recentPicker = page.getByRole("dialog", { name: "Recent sessions" });
     const dialog = page.getByRole("dialog", { name: "Jump to tab" });
     const search = dialog.getByRole("combobox");
 
@@ -3244,6 +3246,16 @@ test("session history works beside the title and in Focus without losing drafts"
     await back.click();
     await expectRoute(page, `/mux/session/${first}`, tabs);
     await page.screenshot({ path: testInfo.outputPath("session-title-history-dark.png") });
+
+    await recent.focus();
+    await recent.press("Enter");
+    const recentRows = recentPicker.getByRole("button");
+    await expect(recentRows).toHaveText([first, `Focus switch target${second}`]);
+    await expect(recentRows.first()).toHaveAttribute("aria-current", "true");
+    await expect(recentRows.first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(recentPicker).toBeHidden();
+    await expect(recent).toBeFocused();
 
     const toolbar = page.getByRole("group", { name: "Console bars" });
     const headerToggle = toolbar.getByRole("button", { name: "Console header", exact: true });
@@ -3293,6 +3305,15 @@ test("session history works beside the title and in Focus without losing drafts"
     await expect(switcher).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath("focus-sessions-dark.png") });
+
+    await recent.click();
+    await recentPicker.getByRole("button", { name: /Focus switch target/ }).click();
+    await expectRoute(page, `/mux/session/${second}`, tabs);
+    await expect(recentPicker).toBeHidden();
+    await expect(shell).toHaveAttribute("data-desktop-focus", "true");
+    await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+    await back.click();
+    await expectRoute(page, `/mux/session/${first}`, tabs);
 
     await switcher.click();
     await dialog.getByRole("button", { name: "Use modal session jumper" }).click();
