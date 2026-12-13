@@ -2706,7 +2706,12 @@ export function ConsoleScreen({
           </button>
         )}
         <div className="console-identity">
-          <ConsoleSessionTitle name={sessionName} title={session?.customTitle || null} directory={directoryControl}>
+          <ConsoleSessionTitle
+            name={sessionName}
+            title={session?.customTitle || null}
+            onRename={session && onSessionRenamed && !workspaceOverlayOpen ? openRenameEditor : undefined}
+            directory={directoryControl}
+          >
             <span className={`agent-badge ${classification.tone}`}>{classification.label}</span>
             {!embedded && !ephemeral && !desktopTerminalFocus
               && (onNavigateSessionHistory || showCollapsedSessionSwitcher) && (

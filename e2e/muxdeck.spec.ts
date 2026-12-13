@@ -3141,6 +3141,7 @@ test("session name and title copy independently from the console header on deskt
     const header = page.locator(".console-header");
     const copyTitle = header.getByRole("button", { name: "Copy session title", exact: true });
     const copyName = header.getByRole("button", { name: "Copy session name", exact: true });
+    const edit = header.getByRole("button", { name: `${title}, edit session name and title` });
     const displayedName = header.locator(".console-session-name").getByText(sessionName, { exact: true });
     await expect(displayedName).toBeVisible();
     await expect(copyTitle).toBeInViewport();
@@ -3155,7 +3156,7 @@ test("session name and title copy independently from the console header on deskt
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(sessionName);
 
     await page.setViewportSize({ width: 320, height: 740 });
-    for (const button of [copyTitle, copyName]) {
+    for (const button of [edit, copyTitle, copyName]) {
       await expect(button).toBeInViewport();
       const box = (await button.boundingBox())!;
       expect(box.width).toBeGreaterThanOrEqual(44);
@@ -9493,7 +9494,7 @@ test("mobile memo exposes and clears queued work without touching tmux", async (
   }
 });
 
-test("rename shortcut edits the title and tmux name while preserving workspace state", async ({
+test("session header and shortcut edit the title and tmux name while preserving workspace state", async ({
   page,
   request,
 }) => {
@@ -9601,12 +9602,20 @@ test("rename shortcut edits the title and tmux name while preserving workspace s
     await expect(renameButton).toBeInViewport();
     await expect(renameButton).toHaveAttribute("aria-keyshortcuts", "Control+Shift+R");
     await page.setViewportSize({ width: 1440, height: 900 });
-    await stagedInput.focus();
     const historyLength = await page.evaluate(() => window.history.length);
-    await page.keyboard.press("Control+Shift+R");
+    const header = page.locator(".console-header");
+    const headerRename = header.getByRole("button", { name: "Rename E2E, edit session name and title" });
     const renameDialog = page.getByRole("dialog", { name: "Rename tmux session" });
     const nativeName = renameDialog.getByRole("textbox", { name: "Native tmux name" });
     const displayTitle = renameDialog.getByRole("textbox", { name: "Muxdeck title" });
+    await headerRename.press("Enter");
+    await expect(nativeName).toBeFocused();
+    await nativeName.press("Escape");
+    await expect(renameDialog).toBeHidden();
+    await expect(headerRename).toBeFocused();
+
+    await stagedInput.focus();
+    await page.keyboard.press("Control+Shift+R");
     await expect(nativeName).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(displayTitle).toBeFocused();
@@ -9620,7 +9629,7 @@ test("rename shortcut edits the title and tmux name while preserving workspace s
     await expect(page.getByRole("heading", { name: "Title-only E2E" })).toBeVisible();
     await expectRoute(page, `/mux/session/${sessionName}`, [sessionName, helperSession], { kind: "shells" });
 
-    await page.keyboard.press("Control+Shift+R");
+    await header.getByRole("button", { name: "Title-only E2E, edit session name and title" }).click();
     await expect(displayTitle).toHaveValue("Title-only E2E");
     await page.setViewportSize({ width: 320, height: 300 });
     const compactDialogBox = await renameDialog.boundingBox();

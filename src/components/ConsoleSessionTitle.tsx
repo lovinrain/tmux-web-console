@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CheckIcon, CloseIcon, WindowCopyIcon } from "../icons";
+import { CheckIcon, CloseIcon, EditIcon, WindowCopyIcon } from "../icons";
 
 type CopyField = "name" | "title";
 type CopyResult = { field: CopyField; status: "done" | "manual" };
 
-export function ConsoleSessionTitle({ name, title, directory, children }: {
+export function ConsoleSessionTitle({ name, title, onRename, directory, children }: {
   name: string;
   title: string | null;
+  onRename?: () => void;
   directory: ReactNode;
   children?: ReactNode;
 }) {
+  const displayTitle = title || name;
   const [copied, setCopied] = useState<CopyResult | null>(null);
   const copyRequestRef = useRef(0);
   const nameButtonRef = useRef<HTMLButtonElement>(null);
@@ -65,7 +67,21 @@ export function ConsoleSessionTitle({ name, title, directory, children }: {
 
   return <>
     <div className="console-title-line">
-      <h1 title={title || name}>{title || name}</h1>
+      <h1 title={displayTitle} aria-label={onRename ? displayTitle : undefined}>
+        {onRename ? (
+          <button
+            type="button"
+            className="console-session-rename"
+            aria-label={`${displayTitle}, edit session name and title`}
+            aria-haspopup="dialog"
+            title={`${displayTitle} · Edit tmux name and Muxdeck title`}
+            onClick={onRename}
+          >
+            <span>{displayTitle}</span>
+            <EditIcon />
+          </button>
+        ) : displayTitle}
+      </h1>
       {title ? copyButton("title", title) : copyButton("name", name)}
       {children}
     </div>

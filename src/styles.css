@@ -8227,6 +8227,44 @@ span.workspace-tab-group-toggle {
   white-space: nowrap;
 }
 
+.console-session-rename {
+  display: flex;
+  max-width: 100%;
+  min-height: 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.console-session-rename:hover {
+  color: var(--cyan);
+}
+
+.console-session-rename:focus-visible {
+  outline-offset: -2px;
+}
+
+.console-session-rename > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.console-session-rename > svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  color: var(--cyan);
+}
+
 .console-session-details,
 .console-session-name {
   display: flex;
@@ -15775,6 +15813,11 @@ html.history-resizing * {
 
   .console-title-line h1 {
     font-size: 14px;
+  }
+
+  .console-session-rename {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .console-session-details {
