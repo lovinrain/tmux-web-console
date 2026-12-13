@@ -54,6 +54,7 @@ interface SnippetEditorState {
   mode: "create" | "edit";
   type: "snippet" | "folder";
   id: string;
+  initialField: "name" | "text";
 }
 
 function parentFolderId(tree: SnippetNode[], id: string): string | null {
@@ -105,6 +106,7 @@ export function SnippetPickerDialog({
   const dialogRef = useRef<HTMLElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const editNameRef = useRef<HTMLInputElement>(null);
+  const editTextRef = useRef<HTMLTextAreaElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const initialFocusSetRef = useRef(false);
   const restoreFocusRef = useRef(true);
@@ -167,8 +169,10 @@ export function SnippetPickerDialog({
   }, [loading]);
 
   useEffect(() => {
-    if (editing) editNameRef.current?.focus();
-  }, [editing]);
+    if (!editor) return;
+    const field = editor.initialField === "text" ? editTextRef.current : editNameRef.current;
+    field?.focus();
+  }, [editor]);
 
   useEffect(() => {
     if (deleting) cancelDeleteRef.current?.focus();
@@ -309,7 +313,7 @@ export function SnippetPickerDialog({
     if (!controlsLocked) onClose();
   };
 
-  const beginEditing = (node: SnippetNode) => {
+  const beginEditing = (node: SnippetNode, initialField: SnippetEditorState["initialField"] = "name") => {
     if (controlsLocked) return;
     if (node.type === "snippet") setSelectedId(node.id);
     setEditName(node.name);
@@ -319,7 +323,7 @@ export function SnippetPickerDialog({
     setActionError(null);
     setNotice(null);
     setReloadRequired(false);
-    setEditor({ mode: "edit", type: node.type, id: node.id });
+    setEditor({ mode: "edit", type: node.type, id: node.id, initialField });
   };
 
   const beginCreating = (type: "snippet" | "folder") => {
@@ -331,7 +335,7 @@ export function SnippetPickerDialog({
     setActionError(null);
     setNotice(null);
     setReloadRequired(false);
-    setEditor({ mode: "create", type, id: newSnippetId(type) });
+    setEditor({ mode: "create", type, id: newSnippetId(type), initialField: "name" });
   };
 
   const beginDeleting = (node: SnippetNode) => {
@@ -705,6 +709,7 @@ export function SnippetPickerDialog({
                     </p>
                     <label htmlFor="snippet-edit-text">Snippet text</label>
                     <textarea
+                      ref={editTextRef}
                       id="snippet-edit-text"
                       value={editText}
                       onChange={(event) => setEditText(event.target.value)}
@@ -766,7 +771,24 @@ export function SnippetPickerDialog({
                   </div>
                   <p className="sp-preview-path">{snippetPath(selectedEntry)}</p>
                   {Boolean(selected.aliases?.length) && <p className="sp-aliases">Shortcuts: {selected.aliases?.join(" · ")}</p>}
-                  <pre>{selected.text}</pre>
+                  <pre
+                    className="sp-preview-text"
+                    role="region"
+                    aria-label="Snippet text preview"
+                    aria-keyshortcuts="Enter"
+                    title="Click to edit snippet text"
+                    tabIndex={usingSnippet ? -1 : 0}
+                    onClick={(event) => {
+                      const selection = window.getSelection();
+                      if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
+                      beginEditing(selected, "text");
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      beginEditing(selected, "text");
+                    }}
+                  >{selected.text}</pre>
                   {actionError && <p className="sp-action-error" role="alert">{actionError}</p>}
                   <div className="sp-preview-tools">
                     <button type="button" className="sp-button" onClick={() => beginEditing(selected)} disabled={usingSnippet}>Edit snippet</button>

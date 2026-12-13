@@ -140,13 +140,14 @@ describe("SnippetPickerDialog", () => {
     expect(screen.getByRole("button", { name: "Insert" })).toBeEnabled();
   });
 
-  it("keeps the preview available when clipboard access fails", async () => {
+  it("keeps preview text selectable when clipboard access fails", async () => {
     const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const writeText = vi.fn().mockRejectedValue(new Error("Permission denied"));
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const onChoose = vi.fn();
     const onSend = vi.fn();
     const onClose = vi.fn();
+    const selection = window.getSelection()!;
     try {
       render(<SnippetPickerDialog onClose={onClose} onChoose={onChoose} onSend={onSend} />);
       fireEvent.click(await screen.findByRole("button", { name: "Preview snippet Review diff" }));
@@ -154,12 +155,22 @@ describe("SnippetPickerDialog", () => {
       fireEvent.click(copy);
 
       expect(await screen.findByRole("alert")).toHaveTextContent("Select and copy the text from the preview.");
+      const preview = screen.getByRole("region", { name: "Snippet text preview" });
+      const range = document.createRange();
+      range.selectNodeContents(preview);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      fireEvent.click(preview);
+
+      expect(selection.toString()).toBe(reviewSnippet.text);
+      expect(preview).toBeVisible();
       expect(writeText).toHaveBeenCalledWith(reviewSnippet.text);
       expect(copy).toBeEnabled();
       expect(onChoose).not.toHaveBeenCalled();
       expect(onSend).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
     } finally {
+      selection.removeAllRanges();
       if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
       else Reflect.deleteProperty(navigator, "clipboard");
     }
@@ -232,12 +243,17 @@ describe("SnippetPickerDialog", () => {
     await waitFor(() => expect(onChoose).toHaveBeenCalledWith(aliased));
   });
 
-  it("cancels edits with Escape without closing the picker or changing the snippet", async () => {
+  it("opens the text editor with Enter on the preview and discards edits with Escape", async () => {
     const onClose = vi.fn();
     render(<SnippetPickerDialog onClose={onClose} onChoose={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Preview snippet Review diff" }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit snippet" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Snippet text" }), { target: { value: "Discard me" } });
+    const preview = screen.getByRole("region", { name: "Snippet text preview" });
+    preview.focus();
+    fireEvent.keyDown(preview, { key: "Enter" });
+    const text = screen.getByRole("textbox", { name: "Snippet text" });
+    expect(text).toHaveFocus();
+    expect(text).toHaveValue(reviewSnippet.text);
+    fireEvent.change(text, { target: { value: "Discard me" } });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.getByRole("complementary", { name: "Snippet preview" }).querySelector("pre"))
       .toHaveTextContent(reviewSnippet.text);

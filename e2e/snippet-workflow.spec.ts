@@ -101,6 +101,9 @@ test.describe("mobile staged-input tools", () => {
       await expect(input).toHaveValue("");
       expect(terminalText()).toBe(before);
 
+      await picker.getByRole("region", { name: "Snippet text preview" }).tap();
+      await expect(picker.getByRole("textbox", { name: "Snippet text", exact: true })).toBeFocused();
+      await picker.getByRole("button", { name: "Cancel", exact: true }).tap();
       await picker.getByRole("button", { name: "Insert", exact: true }).tap();
       await expect(picker).toBeHidden();
       await expect(input).toHaveValue(snippet.text);
@@ -443,10 +446,13 @@ test("session snippet search, editing, and every shortcut entry point preserve t
     await expect(matches.first()).toHaveAttribute("aria-pressed", "true");
     await search.fill("rls chk");
     await expect(matches.first()).toHaveAccessibleName("Preview snippet Release checklist");
-    await picker.getByRole("button", { name: "Edit snippet", exact: true }).click();
+    await picker.getByRole("region", { name: "Snippet text preview" }).click();
+    const snippetText = picker.getByRole("textbox", { name: "Snippet text", exact: true });
+    await expect(snippetText).toBeFocused();
+    await expect(snippetText).toHaveValue("Review the release.");
     await picker.getByRole("textbox", { name: "Name", exact: true }).fill("Release review");
     await picker.getByRole("textbox", { name: "Shortcuts", exact: true }).fill("ship, release");
-    await picker.getByRole("textbox", { name: "Snippet text", exact: true }).fill(editedText);
+    await snippetText.fill(editedText);
 
     for (const theme of ["dark", "light"] as const) {
       if (await page.locator("html").getAttribute("data-theme") !== theme) {

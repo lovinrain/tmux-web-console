@@ -551,6 +551,13 @@ html[data-theme="light"] .sp-button-danger:focus-visible { color: #802c20; backg
 
 .sp-preview > pre { min-height: 80px; }
 
+.sp-preview-text[tabindex="0"] { cursor: text; }
+.sp-preview-text[tabindex="0"]:hover,
+.sp-preview-text:focus-visible {
+  outline: 1px solid var(--cyan);
+  outline-offset: -1px;
+}
+
 .sp-preview-tools,
 .sp-preview-actions {
   flex: 0 0 auto;
