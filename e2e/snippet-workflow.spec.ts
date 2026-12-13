@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { E2E_AUTH_PASSWORD, E2E_AUTH_USERNAME } from "./authFixture";
 import type { SnippetNode } from "../src/types";
 
@@ -11,6 +11,28 @@ if (!socketName?.startsWith("muxdeck-playwright-")) {
 const tmux = ["-L", socketName];
 const sessionName = `muxdeck-snippet-workflow-${process.pid}`;
 const screenshotDirectory = "/tmp/muxdeck-snippet-workflow-review";
+
+function recordTerminalInputFrames(page: Page): (string | Buffer)[] {
+  const frames: (string | Buffer)[] = [];
+  page.on("websocket", (socket) => {
+    if (!socket.url().includes("/ws/terminal")) return;
+    socket.on("framesent", ({ payload }) => {
+      const text = typeof payload === "string" ? payload : payload.toString();
+      // xterm answers tmux's device and color queries when it attaches.
+      if (/^(?:\x1b\[(?:\?|>)[\d;]+c|\x1b\]1[01];rgb:[\da-f/]+\x1b\\)$/i.test(text)) return;
+      if (typeof payload === "string") {
+        try {
+          const type = JSON.parse(payload)?.type;
+          if (type === "resize" || type === "viewFocus") return;
+        } catch {
+          // Record non-JSON input along with structured input and submissions.
+        }
+      }
+      frames.push(payload);
+    });
+  });
+  return frames;
+}
 
 test.beforeAll(() => {
   execFileSync("tmux", [
@@ -27,13 +49,19 @@ test.afterAll(() => {
 test.describe("mobile staged-input tools", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-  test("inserts snippets and picks files with visible feedback without sending", async ({ page, context }, info) => {
+  test("copies, stages, and sends snippets without sending the staged draft", async ({ page, context }, info) => {
     await context.addInitScript(() => localStorage.setItem("muxdeck-theme", "dark"));
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     expect((await context.request.post("/mux/api/auth/login", {
       data: { username: E2E_AUTH_USERNAME, password: E2E_AUTH_PASSWORD },
     })).ok()).toBe(true);
     const original = await (await context.request.get("/mux/api/snippets")).json();
-    const snippet = { id: `mobile-${process.pid}`, type: "snippet", name: "Mobile review", text: "Review this file: " };
+    const snippet = {
+      id: `mobile-${process.pid}`,
+      type: "snippet",
+      name: "Mobile review",
+      text: "printf '%s%s%s\\n' SNIPPET_ DIRECT_ OK ",
+    };
     expect((await context.request.put("/mux/api/snippets", {
       data: { revision: original.revision, tree: [...original.tree, snippet] },
     })).ok()).toBe(true);
@@ -64,8 +92,15 @@ test.describe("mobile staged-input tools", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       const before = terminalText();
       await insert.tap();
-      const picker = page.getByRole("dialog", { name: "Insert into staged input", exact: true });
-      await picker.getByRole("searchbox", { name: "Search all snippets" }).fill("Mobile review");
+      const picker = page.getByRole("dialog", { name: "Choose a snippet", exact: true });
+      const search = picker.getByRole("searchbox", { name: "Search all snippets" });
+      await search.fill("Mobile review");
+      await picker.getByRole("button", { name: "Copy to clipboard", exact: true }).tap();
+      await expect(picker.getByRole("status")).toHaveText("Snippet copied to clipboard.");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(snippet.text);
+      await expect(input).toHaveValue("");
+      expect(terminalText()).toBe(before);
+
       await picker.getByRole("button", { name: "Insert", exact: true }).tap();
       await expect(picker).toBeHidden();
       await expect(input).toHaveValue(snippet.text);
@@ -99,6 +134,13 @@ test.describe("mobile staged-input tools", () => {
       await expect(insert).toBeVisible();
       await expect(attach).toBeVisible();
       await page.screenshot({ path: info.outputPath("mobile-composer-tools-focus.png"), animations: "disabled" });
+
+      await insert.tap();
+      await search.fill("Mobile review");
+      await picker.getByRole("button", { name: "Send to session", exact: true }).tap();
+      await expect(picker).toBeHidden();
+      await expect(input).toHaveValue(snippet.text + path);
+      await expect.poll(terminalText).toContain("SNIPPET_DIRECT_OK");
     } finally {
       const latest = await (await context.request.get("/mux/api/snippets")).json();
       expect((await context.request.put("/mux/api/snippets", {
@@ -158,23 +200,7 @@ test("staged-input snippet picker manages folders, text, shortcuts, and deletion
     await page.getByRole("button", { name: "Unlock Muxdeck" }).click();
     await expect(page).toHaveURL(/\/mux\/$/);
 
-    const terminalInputFrames: (string | Buffer)[] = [];
-    page.on("websocket", (socket) => {
-      if (!socket.url().includes("/ws/terminal")) return;
-      socket.on("framesent", ({ payload }) => {
-        const text = typeof payload === "string" ? payload : payload.toString();
-        // Ignore terminal attach protocol replies and sizing control messages.
-        if (/^(?:\x1b\[(?:\?|>)[\d;]+c|\x1b\]1[01];rgb:[\da-f/]+\x1b\\)$/i.test(text)) return;
-        if (typeof payload === "string") {
-          try {
-            if (JSON.parse(payload).type === "resize") return;
-          } catch {
-            // Anything else is terminal input and must fail the assertion below.
-          }
-        }
-        terminalInputFrames.push(payload);
-      });
-    });
+    const terminalInputFrames = recordTerminalInputFrames(page);
 
     await page.goto(sessionUrl);
     await expect(page.locator(".connection-badge")).toContainText("Live", { timeout: 10_000 });
@@ -184,7 +210,7 @@ test("staged-input snippet picker manages folders, text, shortcuts, and deletion
       (element as HTMLTextAreaElement).setSelectionRange(7, 14);
     });
     await page.getByRole("button", { name: "Insert snippet into staged input", exact: true }).click();
-    const picker = page.getByRole("dialog", { name: "Insert into staged input" });
+    const picker = page.getByRole("dialog", { name: "Choose a snippet" });
     const search = picker.getByRole("searchbox", { name: "Search all snippets" });
     await expect(picker).toBeVisible();
     await expect(search).toBeFocused();
@@ -268,7 +294,7 @@ test("staged-input snippet picker manages folders, text, shortcuts, and deletion
 
     for (const viewport of reviewViewports.slice(2)) {
       await page.setViewportSize(viewport);
-      for (const name of ["Edit snippet", "Delete snippet", "Insert"]) {
+      for (const name of ["Edit snippet", "Delete snippet", "Copy to clipboard", "Send to session", "Insert"]) {
         const action = picker.getByRole("button", { name, exact: true });
         await action.scrollIntoViewIfNeeded();
         await expect(action).toBeInViewport({ ratio: 1 });
@@ -396,24 +422,7 @@ test("session snippet search, editing, and every shortcut entry point preserve t
     await page.getByRole("button", { name: "Unlock Muxdeck" }).click();
     await expect(page).toHaveURL(/\/mux\/$/);
 
-    const terminalInputFrames: (string | Buffer)[] = [];
-    page.on("websocket", (socket) => {
-      if (!socket.url().includes("/ws/terminal")) return;
-      socket.on("framesent", ({ payload }) => {
-        const text = typeof payload === "string" ? payload : payload.toString();
-        // xterm answers tmux's device/color queries automatically during attach.
-        // These specific protocol responses are unrelated to keyboard or draft input.
-        if (/^(?:\x1b\[(?:\?|>)[\d;]+c|\x1b\]1[01];rgb:[\da-f/]+\x1b\\)$/i.test(text)) return;
-        if (typeof payload === "string") {
-          try {
-            if (JSON.parse(payload).type === "resize") return;
-          } catch {
-            // Any non-control payload would reach the disposable terminal.
-          }
-        }
-        terminalInputFrames.push(payload);
-      });
-    });
+    const terminalInputFrames = recordTerminalInputFrames(page);
     await page.goto(`/mux/session/${sessionName}?tab=${sessionName}`);
     await expect(page.locator(".connection-badge")).toContainText("Live", { timeout: 10_000 });
     const stagedInput = page.getByRole("textbox", { name: "Staged input", exact: true });
@@ -423,7 +432,7 @@ test("session snippet search, editing, and every shortcut entry point preserve t
       input.setSelectionRange(7, 14);
     });
     await page.keyboard.press("Control+Shift+I");
-    const picker = page.getByRole("dialog", { name: "Insert into staged input" });
+    const picker = page.getByRole("dialog", { name: "Choose a snippet" });
     const search = picker.getByRole("searchbox", { name: "Search all snippets" });
     await expect(picker).toBeVisible();
     await expect(search).toBeFocused();

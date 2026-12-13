@@ -30,9 +30,17 @@ import "./SnippetPickerDialog.css";
 export interface SnippetPickerDialogProps {
   onClose: () => void;
   onChoose: (snippet: SnippetLeaf) => boolean | void | Promise<boolean | void>;
+  onSend?: (snippet: SnippetLeaf) => void | Promise<void>;
+  sendDisabled?: boolean;
   onManage?: () => void;
   title?: string;
 }
+
+const snippetActionErrors = {
+  insert: "Unable to insert this snippet.",
+  copy: "Clipboard access was unavailable. Select and copy the text from the preview.",
+  send: "Unable to send this snippet.",
+};
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -68,8 +76,10 @@ function descendantCount(node: SnippetNode): number {
 export function SnippetPickerDialog({
   onClose,
   onChoose,
+  onSend,
+  sendDisabled = false,
   onManage,
-  title = "Insert a snippet",
+  title = "Choose a snippet",
 }: SnippetPickerDialogProps) {
   const [tree, setTree] = useState<SnippetNode[]>([]);
   const [revision, setRevision] = useState(0);
@@ -79,7 +89,8 @@ export function SnippetPickerDialog({
   const [query, setQuery] = useState("");
   const [folderId, setFolderId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const [pendingAction, setPendingAction] = useState<keyof typeof snippetActionErrors | null>(null);
+  const usingSnippet = pendingAction !== null;
   const [editor, setEditor] = useState<SnippetEditorState | null>(null);
   const editing = editor !== null;
   const [editName, setEditName] = useState("");
@@ -99,6 +110,7 @@ export function SnippetPickerDialog({
   const restoreFocusRef = useRef(true);
   const requestNumberRef = useRef(0);
   const mountedRef = useRef(true);
+  const actionPendingRef = useRef(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     const requestNumber = ++requestNumberRef.current;
@@ -175,7 +187,7 @@ export function SnippetPickerDialog({
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        if (!choosing && !saving) {
+        if (!usingSnippet && !saving) {
           if (editing || deleting) cancelEditing();
           else onClose();
         }
@@ -209,7 +221,7 @@ export function SnippetPickerDialog({
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [cancelEditing, choosing, deleting, editing, onClose, saving]);
+  }, [cancelEditing, deleting, editing, onClose, saving, usingSnippet]);
 
   const allSnippets = useMemo(() => flattenSnippets(tree), [tree]);
   const normalizedQuery = query.trim();
@@ -237,7 +249,7 @@ export function SnippetPickerDialog({
     .filter((option) => option.depth + nodeHeight(editorNode) <= 12);
   const validDestination = destinations.some((option) => option.id === editFolderId);
   const deleteTarget = deleteId ? findSnippetNode(tree, deleteId) : null;
-  const controlsLocked = editing || deleting || saving || choosing;
+  const controlsLocked = editing || deleting || saving || usingSnippet;
 
   useEffect(() => {
     dialogRef.current?.querySelector<HTMLElement>(".sp-snippet-row.active")
@@ -257,26 +269,32 @@ export function SnippetPickerDialog({
     setNotice(null);
   };
 
-  const chooseSnippet = async () => {
-    if (!selected || controlsLocked) return;
-    setChoosing(true);
+  const runSnippetAction = async (
+    action: keyof typeof snippetActionErrors,
+    apply: SnippetPickerDialogProps["onChoose"],
+  ) => {
+    if (!selected || controlsLocked || actionPendingRef.current) return;
+    actionPendingRef.current = true;
+    setPendingAction(action);
     setActionError(null);
+    setNotice(null);
     try {
-      const accepted = await onChoose(selected);
-      if (mountedRef.current) {
-        if (accepted === false) {
-          setChoosing(false);
-          return;
-        }
-        // Insertion callbacks focus their destination; do not jump back to the picker trigger.
-        restoreFocusRef.current = false;
-        onClose();
+      const accepted = await apply(selected);
+      if (!mountedRef.current || accepted === false) return;
+      if (action === "copy") {
+        setNotice("Snippet copied to clipboard.");
+        return;
       }
+      // The staged input callback restores focus to the composer.
+      if (action === "insert") restoreFocusRef.current = false;
+      onClose();
     } catch (error) {
       if (mountedRef.current) {
-        setActionError(errorMessage(error, "Unable to insert this snippet"));
-        setChoosing(false);
+        setActionError(action === "copy" ? snippetActionErrors.copy : errorMessage(error, snippetActionErrors[action]));
       }
+    } finally {
+      actionPendingRef.current = false;
+      if (mountedRef.current) setPendingAction(null);
     }
   };
 
@@ -442,7 +460,7 @@ export function SnippetPickerDialog({
       selectSnippet(entries[next].snippet);
     } else if (event.key === "Enter" && selected) {
       event.preventDefault();
-      void chooseSnippet();
+      void runSnippetAction("insert", onChoose);
     }
   };
 
@@ -484,7 +502,7 @@ export function SnippetPickerDialog({
         aria-modal="true"
         aria-labelledby="snippet-picker-heading"
         aria-describedby="snippet-picker-description"
-        aria-busy={loading || choosing || saving}
+        aria-busy={loading || usingSnippet || saving}
         tabIndex={-1}
         onKeyDown={stopKeyPropagation}
         onKeyUp={stopKeyPropagation}
@@ -494,7 +512,7 @@ export function SnippetPickerDialog({
           <div>
             <p className="sp-eyebrow">SNIPPET LIBRARY</p>
             <h2 id="snippet-picker-heading">{title}</h2>
-            <p id="snippet-picker-description">Create, edit, and organize snippets, then insert into your draft.</p>
+            <p id="snippet-picker-description">Search and manage reusable text for your sessions.</p>
           </div>
           <div className="sp-header-actions">
             {onManage && (
@@ -534,6 +552,8 @@ export function SnippetPickerDialog({
                 onClick={() => {
                   setQuery("");
                   setSelectedId(null);
+                  setActionError(null);
+                  setNotice(null);
                   searchRef.current?.focus();
                 }}
                 aria-label="Clear snippet search"
@@ -543,7 +563,7 @@ export function SnippetPickerDialog({
               </button>
             )}
           </div>
-          <p className="sp-search-help">Shortcut matches come first. ↑ ↓ to preview · Enter to insert.</p>
+          <p className="sp-search-help">Shortcut matches come first. ↑ ↓ to preview · Enter to insert into draft.</p>
         </div>
 
         {!loading && !loadError && <div className="sp-library-tools" role="toolbar" aria-label="Snippet library actions">
@@ -748,20 +768,31 @@ export function SnippetPickerDialog({
                   {Boolean(selected.aliases?.length) && <p className="sp-aliases">Shortcuts: {selected.aliases?.join(" · ")}</p>}
                   <pre>{selected.text}</pre>
                   {actionError && <p className="sp-action-error" role="alert">{actionError}</p>}
+                  <div className="sp-preview-tools">
+                    <button type="button" className="sp-button" onClick={() => beginEditing(selected)} disabled={usingSnippet}>Edit snippet</button>
+                    <button type="button" className="sp-button sp-button-danger" onClick={() => beginDeleting(selected)} disabled={usingSnippet}>Delete snippet</button>
+                  </div>
                   <div className="sp-preview-actions">
-                    <button type="button" className="sp-button" onClick={() => beginEditing(selected)} disabled={choosing}>Edit snippet</button>
-                    <button type="button" className="sp-button sp-button-danger" onClick={() => beginDeleting(selected)} disabled={choosing}>Delete snippet</button>
-                    <button type="button" className="sp-button sp-button-primary" onClick={() => void chooseSnippet()} disabled={choosing}>
-                      {choosing ? "Inserting..." : "Insert"}
+                    <button type="button" className="sp-button" onClick={() => void runSnippetAction("copy", (snippet) => navigator.clipboard.writeText(snippet.text))} disabled={usingSnippet}>
+                      {pendingAction === "copy" ? "Copying..." : "Copy to clipboard"}
+                    </button>
+                    {onSend && (
+                      <button type="button" className="sp-button" onClick={() => void runSnippetAction("send", onSend)} disabled={usingSnippet || sendDisabled} aria-describedby="snippet-send-help">
+                        {pendingAction === "send" ? "Sending..." : "Send to session"}
+                      </button>
+                    )}
+                    <button type="button" className="sp-button sp-button-primary" onClick={() => void runSnippetAction("insert", onChoose)} disabled={usingSnippet}>
+                      {pendingAction === "insert" ? "Inserting..." : "Insert"}
                     </button>
                   </div>
-                  <p className="sp-editor-help">Insertion only updates the current draft. It never sends to tmux.</p>
+                  {onSend && <p className="sp-editor-help" id="snippet-send-help">
+                    {sendDisabled ? "Connect to the terminal to send a snippet." : "Send to session submits the snippet with Enter."}
+                  </p>}
                 </>
               ) : (
                 <div className="sp-preview-empty">
                   <span aria-hidden="true">_</span>
                   <strong>Select a snippet to preview it.</strong>
-                  <p>Create a snippet here, or choose an existing one to edit, delete, or insert.</p>
                 </div>
               )}
             </aside>

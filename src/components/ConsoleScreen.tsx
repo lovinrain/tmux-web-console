@@ -3751,13 +3751,19 @@ export function ConsoleScreen({
       )}
       {!workspaceOverlayOpen && snippetsOpen && (
         <SnippetPickerDialog
-          title="Insert into staged input"
           onClose={() => setSnippetsOpen(false)}
           onChoose={(snippet) => {
             if (!inputBarRef.current?.insertText(snippet.text)) {
               throw new Error("The snippet does not fit or the current draft is busy.");
             }
             revealAndFocusComposer();
+          }}
+          sendDisabled={connection !== "live" || Boolean(forkSync?.views?.paused)}
+          onSend={async (snippet) => {
+            const accepted = await terminalRef.current?.submit(snippet.text, "enter");
+            if (!accepted) {
+              throw new Error("Delivery was not confirmed. Check the terminal before retrying.");
+            }
           }}
         />
       )}

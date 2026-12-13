@@ -140,6 +140,31 @@ describe("SnippetPickerDialog", () => {
     expect(screen.getByRole("button", { name: "Insert" })).toBeEnabled();
   });
 
+  it("keeps the preview available when clipboard access fails", async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockRejectedValue(new Error("Permission denied"));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const onChoose = vi.fn();
+    const onSend = vi.fn();
+    const onClose = vi.fn();
+    try {
+      render(<SnippetPickerDialog onClose={onClose} onChoose={onChoose} onSend={onSend} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Preview snippet Review diff" }));
+      const copy = screen.getByRole("button", { name: "Copy to clipboard" });
+      fireEvent.click(copy);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Select and copy the text from the preview.");
+      expect(writeText).toHaveBeenCalledWith(reviewSnippet.text);
+      expect(copy).toBeEnabled();
+      expect(onChoose).not.toHaveBeenCalled();
+      expect(onSend).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
   it("saves edits inside the picker and inserts the saved text without navigating away", async () => {
     const updated = { ...reviewSnippet, name: "Review code", text: "Check only the changed code.\n", aliases: ["rv"] };
     vi.mocked(saveSnippetTree).mockResolvedValue({ revision: 5, tree: [library.tree[0], updated] });
@@ -488,7 +513,7 @@ describe("SnippetPickerDialog", () => {
       </div>,
     );
 
-    const dialog = screen.getByRole("dialog", { name: "Insert a snippet" });
+    const dialog = screen.getByRole("dialog", { name: "Choose a snippet" });
     expect(dialog).toHaveFocus();
     const search = await screen.findByRole("searchbox", { name: "Search all snippets" });
     expect(document.body.style.overflow).toBe("hidden");

@@ -3674,19 +3674,19 @@ describe("ConsoleScreen session identity", () => {
     terminal.addEventListener("keydown", leakedKeyDown);
     const chord = { code: "KeyI", key: "I", ctrlKey: true, shiftKey: true };
     fireEvent.keyDown(terminal, { ...chord, shiftKey: false });
-    expect(screen.queryByRole("dialog", { name: "Insert into staged input" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Choose a snippet" })).not.toBeInTheDocument();
     leakedKeyDown.mockClear();
 
     expect(fireEvent.keyDown(terminal, chord)).toBe(false);
-    expect(await screen.findByRole("dialog", { name: "Insert into staged input" })).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Choose a snippet" })).toBeVisible();
     await waitFor(() => expect(screen.getByRole("searchbox", { name: "Search all snippets" })).toHaveFocus());
     expect(leakedKeyDown).not.toHaveBeenCalled();
     expect(liveTerminalHandle.send).not.toHaveBeenCalled();
     expect(liveTerminalHandle.submit).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Insert into staged input" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Choose a snippet" })).not.toBeInTheDocument();
     act(() => dispatchShortcutAction("input-insert-snippet"));
-    expect(await screen.findByRole("dialog", { name: "Insert into staged input" })).toBeVisible();
+    expect(await screen.findByRole("dialog", { name: "Choose a snippet" })).toBeVisible();
     terminal.removeEventListener("keydown", leakedKeyDown);
   });
 
@@ -3713,7 +3713,7 @@ describe("ConsoleScreen session identity", () => {
     </>);
     act(() => dispatchShortcutAction("input-insert-snippet"));
     await screen.findByRole("searchbox", { name: "Search all snippets" });
-    expect(screen.getAllByRole("dialog", { name: "Insert into staged input" })).toHaveLength(1);
+    expect(screen.getAllByRole("dialog", { name: "Choose a snippet" })).toHaveLength(1);
     expect(getSnippetTree).toHaveBeenCalledOnce();
     expect(liveTerminalHandle.send).not.toHaveBeenCalled();
   });
@@ -3742,6 +3742,38 @@ describe("ConsoleScreen session identity", () => {
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Staged input" }))
       .toHaveValue("alpha continue from here"));
     expect(screen.getByRole("textbox", { name: "Staged input" })).toHaveFocus();
+    expect(liveTerminalHandle.submit).not.toHaveBeenCalled();
+  });
+
+  it("sends only the selected snippet and keeps the picker open when delivery is unconfirmed", async () => {
+    const text = "  continue from here\nKeep this line.\n";
+    vi.mocked(listSessions).mockResolvedValue([session()]);
+    vi.mocked(getSnippetTree).mockResolvedValue({
+      revision: 1,
+      tree: [{ id: "continue", type: "snippet", name: "Continue", text }],
+    });
+    const delivery = deferred<boolean>();
+    liveTerminalHandle.submit.mockReturnValueOnce(delivery.promise);
+    renderWithTheme(<ConsoleScreen sessionName="test" onBack={vi.fn()} />);
+
+    await screen.findByRole("heading", { name: "test" });
+    const input = screen.getByRole("textbox", { name: "Staged input" });
+    fireEvent.input(input, { target: { value: "An existing draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Insert snippet into staged input" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Preview snippet Continue" }));
+    const send = screen.getByRole("button", { name: "Send to session" });
+    expect(send).toBeDisabled();
+    expect(liveTerminalHandle.submit).not.toHaveBeenCalled();
+
+    act(() => liveTerminalState.onStateChange?.("live"));
+    fireEvent.click(send);
+    expect(send).toBeDisabled();
+    expect(liveTerminalHandle.submit).toHaveBeenCalledExactlyOnceWith(text, "enter");
+    await act(async () => delivery.resolve(false));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Delivery was not confirmed.");
+    expect(send).toBeEnabled();
+    expect(input).toHaveValue("An existing draft");
   });
 
   it("reveals and focuses a hidden staged input after inserting a snippet", async () => {

@@ -67,6 +67,7 @@
 }
 
 .sp-header-actions,
+.sp-preview-tools,
 .sp-preview-actions {
   display: flex;
   align-items: center;
@@ -550,25 +551,24 @@ html[data-theme="light"] .sp-button-danger:focus-visible { color: #802c20; backg
 
 .sp-preview > pre { min-height: 80px; }
 
+.sp-preview-tools,
 .sp-preview-actions {
   flex: 0 0 auto;
-  justify-content: space-between;
-  gap: 14px;
-  padding-top: 12px;
   flex-wrap: wrap;
 }
 
-.sp-preview-actions p {
-  max-width: 300px;
-  margin: 0;
-  color: #778274;
-  font-size: 10px;
-  line-height: 1.4;
+.sp-preview-tools {
+  justify-content: flex-end;
+  padding-top: 12px;
+}
+
+.sp-preview-actions {
+  padding-top: 8px;
 }
 
 .sp-preview-actions .sp-button {
-  min-width: 0;
   flex: 1 1 auto;
+  padding-inline: 8px;
 }
 
 .sp-preview-empty,
@@ -762,8 +762,8 @@ html[data-theme="light"] .sp-button-danger:focus-visible { color: #802c20; backg
     font-size: 11px;
   }
 
-  .sp-preview-actions .sp-button {
-    min-width: 0;
+  .sp-preview-actions .sp-button,
+  .sp-preview-tools .sp-button {
     min-height: 44px;
   }
 }
@@ -791,13 +791,6 @@ html[data-theme="light"] .sp-button-danger:focus-visible { color: #802c20; backg
     grid-template-rows: minmax(180px, 1fr) minmax(200px, 0.85fr);
   }
 
-  .sp-preview-actions {
-    gap: 8px;
-  }
-
-  .sp-preview-actions p {
-    font-size: 9px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
