@@ -1486,6 +1486,9 @@ describe("saved workspace API", () => {
     await expect(replaceSessionNotebook("agent/name", { ...notebook, revision }))
       .resolves.toEqual({ ...notebook, revision });
 
+    for (const [, options] of fetchMock.mock.calls.slice(0, 3)) {
+      expect(options.cache).toBe("no-store");
+    }
     expect(fetchMock.mock.calls[3][1]).toEqual(expect.objectContaining({
       method: "PUT",
       body: JSON.stringify({ notebook, expectedRevision: revision }),

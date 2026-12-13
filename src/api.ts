@@ -1607,7 +1607,7 @@ export async function getCommonNotebook(
 ): Promise<ScopedNoteNotebook> {
   return notebookFromResponse(await jsonRequest<ScopedNoteResponse>(
     "/api/common-note",
-    { signal },
+    { signal, cache: "no-store" },
   ));
 }
 
@@ -1631,7 +1631,7 @@ export async function getWorkspaceNotebook(
 ): Promise<ScopedNoteNotebook> {
   return notebookFromResponse(await jsonRequest<ScopedNoteResponse>(
     workspaceNotePath(workspaceId),
-    { signal },
+    { signal, cache: "no-store" },
   ));
 }
 
@@ -1656,7 +1656,7 @@ export async function getSessionNotebook(
 ): Promise<ScopedNoteNotebook> {
   return notebookFromResponse(await jsonRequest<ScopedNoteResponse>(
     sessionNotePath(sessionName),
-    { signal },
+    { signal, cache: "no-store" },
   ));
 }
 

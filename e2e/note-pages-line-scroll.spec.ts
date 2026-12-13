@@ -102,8 +102,8 @@ test("page sidebar keeps named pages easy to find and opens the main page by def
   await expect(editor.getByRole("textbox", { name: "Note", exact: true })).toHaveValue("Validate release notes");
 });
 
-test("agent notebook changes cannot be overwritten by a stale browser draft", async ({ page, request }) => {
-  const endpoint = "/mux/api/common-note";
+test("session notes can refresh agent changes and protect a stale browser draft", async ({ page, request }) => {
+  const endpoint = `/mux/api/sessions/${sessionName}/note`;
   const initialPages = [
     { id: "main", name: "Page 1", content: "Original main page" },
     { id: "handoff", name: "Handoff", content: "Preserve this second page" },
@@ -111,9 +111,23 @@ test("agent notebook changes cannot be overwritten by a stale browser draft", as
   expect((await request.put(endpoint, { data: { notebook: { pages: initialPages } } })).ok()).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(sessionUrl);
-  await page.getByRole("button", { name: "Edit common note" }).click();
-  const editor = page.getByRole("dialog", { name: "Common", exact: true });
+  await page.getByRole("button", { name: "Edit session note" }).click();
+  const editor = page.getByRole("dialog", { name: sessionName, exact: true });
   const text = editor.getByRole("textbox", { name: "Note", exact: true });
+  const sidebar = editor.getByRole("complementary", { name: "Notebook pages" });
+  const handoffPage = sidebar.getByRole("button", { name: /Handoff/ });
+  const refresh = editor.getByRole("button", { name: "Refresh notes" });
+
+  await handoffPage.click();
+  expect((await request.post(endpoint, { data: { text: "Agent handoff", pageId: "handoff" } })).ok()).toBe(true);
+  const updatedHandoff = { ...initialPages[1], content: "Preserve this second page\n\nAgent handoff" };
+  expect((await (await request.get(endpoint)).json()).notebook.pages[1]).toEqual(updatedHandoff);
+  await expect(text).toHaveValue(initialPages[1].content);
+  await refresh.click();
+  await expect(text).toHaveValue(updatedHandoff.content);
+  await expect(handoffPage).toHaveAttribute("aria-current", "page");
+
+  await sidebar.getByRole("button", { name: /Page 1/ }).click();
   await expect(text).toHaveValue("Original main page");
   expect((await request.post(endpoint, { data: { text: "Agent appended", pageId: "main" } })).ok()).toBe(true);
   const appended = await (await request.get(endpoint)).json();
@@ -126,18 +140,18 @@ test("agent notebook changes cannot be overwritten by a stale browser draft", as
   await expect(text).toHaveValue("My stale browser draft");
   const protectedNotes = await (await request.get(endpoint)).json();
   expect(protectedNotes.notebook.pages).toEqual([
-    { ...initialPages[0], content: "Original main page\n\nAgent appended" }, initialPages[1],
+    { ...initialPages[0], content: "Original main page\n\nAgent appended" }, updatedHandoff,
     { id: "agent-results", name: "Agent results", content: "New agent page" },
   ]);
   page.once("dialog", (dialog) => dialog.accept());
-  await editor.getByRole("button", { name: "Reload latest", exact: true }).click();
+  await refresh.click();
   await expect(text).toHaveValue("Original main page\n\nAgent appended");
-  await expect(editor.getByRole("complementary", { name: "Notebook pages" }).getByRole("button", { name: /Agent results/ })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: /Agent results/ })).toBeVisible();
   await text.fill("Updated after reload");
   await expect(editor.getByRole("status")).toHaveText("Saved");
   const saved = await (await request.get(endpoint)).json();
   expect(saved.notebook.pages).toEqual([
-    { ...initialPages[0], content: "Updated after reload" }, initialPages[1],
+    { ...initialPages[0], content: "Updated after reload" }, updatedHandoff,
     { id: "agent-results", name: "Agent results", content: "New agent page" },
   ]);
 });

@@ -410,14 +410,15 @@ describe("ScopedStickyNotes", () => {
     act(() => vi.advanceTimersByTime(650));
     await flushPromises();
     expect(replaceCommonNotebook).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(editor).getByRole("button", { name: "Reload latest" }));
+    const refresh = within(editor).getByRole("button", { name: "Refresh notes" });
+    fireEvent.click(refresh);
     expect(confirm).toHaveBeenCalledOnce();
     expect(textarea).toHaveValue("Keep editing my draft");
     expect(getCommonNotebook).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(editor).getByRole("button", { name: "Reload latest" }));
+    fireEvent.click(refresh);
     await flushPromises();
     expect(textarea).toHaveValue("Agent update");
-    expect(within(editor).queryByRole("button", { name: "Reload latest" })).not.toBeInTheDocument();
+    expect(refresh).toBeEnabled();
     fireEvent.change(textarea, { target: { value: "Updated from latest" } });
     act(() => vi.advanceTimersByTime(650));
     await flushPromises();
@@ -426,6 +427,34 @@ describe("ScopedStickyNotes", () => {
       { id: "results", name: "Agent results", content: "Keep this page" },
     ], revision: latestRevision });
     expect(within(editor).getByRole("status")).toHaveTextContent("Saved");
+  });
+
+  it("keeps the open notebook when a refresh fails and allows another refresh", async () => {
+    const request = deferred<ScopedNoteNotebook>();
+    vi.mocked(getSessionNotebook)
+      .mockResolvedValueOnce({ pages: [...notebook("Session handoff").pages,
+        { id: "removed", name: "Removed page", content: "Older page text" }] })
+      .mockImplementationOnce(() => request.promise)
+      .mockResolvedValueOnce(notebook("Latest session handoff"));
+    await renderLoadedNotes();
+    fireEvent.click(screen.getByRole("button", { name: "Edit session note" }));
+    const editor = within(screen.getByRole("dialog", { name: "agent-one" }));
+    const textarea = editor.getByRole("textbox", { name: "Note" });
+    const refresh = editor.getByRole("button", { name: "Refresh notes" });
+    fireEvent.click(editor.getByRole("button", { name: /Removed page/ }));
+    fireEvent.click(refresh);
+    expect(refresh).toBeDisabled();
+    expect(editor.getByRole("status")).toHaveTextContent("Refreshing...");
+    request.reject(new Error("Network unavailable"));
+    await flushPromises();
+    expect(editor.getByRole("status")).toHaveTextContent("Network unavailable");
+    expect(textarea).toHaveValue("Older page text");
+
+    fireEvent.click(refresh);
+    await flushPromises();
+    expect(textarea).toHaveValue("Latest session handoff");
+    expect(editor.getByRole("button", { name: /Page 1/ })).toHaveAttribute("aria-current", "page");
+    expect(replaceSessionNotebook).not.toHaveBeenCalled();
   });
 
   it("flushes the current draft before closing and clears a saved note", async () => {
@@ -507,6 +536,31 @@ describe("ScopedStickyNotes", () => {
         .toHaveTextContent("New session note");
     });
     oldRequest.resolve("Stale session note");
+    await flushPromises();
+    expect(screen.getByRole("button", { name: "Edit session note" }))
+      .toHaveTextContent("New session note");
+  });
+
+  it("cancels an editor refresh when its session is left", async () => {
+    const oldRequest = deferred<ScopedNoteNotebook>();
+    vi.mocked(getSessionNotebook)
+      .mockResolvedValueOnce(notebook("Session handoff"))
+      .mockImplementationOnce(() => oldRequest.promise)
+      .mockResolvedValueOnce(notebook("New session note"));
+    const view = await renderLoadedNotes();
+    fireEvent.click(screen.getByRole("button", { name: "Edit session note" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh notes" }));
+    await flushPromises();
+    const signal = vi.mocked(getSessionNotebook).mock.calls[1][1];
+    expect(signal?.aborted).toBe(false);
+
+    view.rerender(<ScopedStickyNotes sessionName="agent-new" workspaceId="workspace-one" />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Edit session note" }))
+        .toHaveTextContent("New session note");
+    });
+    expect(signal?.aborted).toBe(true);
+    oldRequest.resolve(notebook("Stale session note"));
     await flushPromises();
     expect(screen.getByRole("button", { name: "Edit session note" }))
       .toHaveTextContent("New session note");

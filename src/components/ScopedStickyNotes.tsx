@@ -30,6 +30,7 @@ import {
   MemoIcon,
   PinIcon,
   PlusIcon,
+  RefreshIcon,
   TrashIcon,
 } from "../icons";
 import { FocusStickyNotesContext } from "./FocusStickyNotesContext";
@@ -187,7 +188,7 @@ interface StickyNoteEditorProps {
   defaultSize: NoteDefaultSize;
   onDefaultSizeChange: (value: NoteDefaultSize) => void;
   onSave: (notebook: ScopedNoteNotebook) => Promise<ScopedNoteNotebook>;
-  onReload: () => Promise<ScopedNoteNotebook>;
+  onReload: (signal: AbortSignal) => Promise<ScopedNoteNotebook>;
   onClose: () => void;
   onPinnedChange: (pinned: boolean) => void;
   onPositionChange: (position: FloatingNotePosition) => void;
@@ -610,7 +611,8 @@ function StickyNoteEditor({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pageNameInputRef = useRef<HTMLInputElement>(null);
   const mountedRef = useRef(true);
-  const closingRef = useRef(false);
+  const busyRef = useRef(false);
+  const refreshControllerRef = useRef<AbortController | null>(null);
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   const draftRef = useRef(notebook);
@@ -631,7 +633,9 @@ function StickyNoteEditor({
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveConflict, setSaveConflict] = useState(false);
-  const [closing, setClosing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<"closing" | "refreshing" | null>(null);
+  const busy = pendingAction !== null;
   const [lastSizePreset, setLastSizePreset] = useState<NoteSizePreset>(
     defaultSize === "remember" ? "small" : defaultSize,
   );
@@ -684,6 +688,7 @@ function StickyNoteEditor({
     if (mountedRef.current) {
       setSaveState("saving");
       setSaveError(null);
+      setRefreshError(null);
     }
 
     const operation = queueRef.current
@@ -731,6 +736,7 @@ function StickyNoteEditor({
   const scheduleSave = useCallback((value: ScopedNoteNotebook) => {
     const signature = notebookSignature(value);
     clearAutosaveTimer();
+    setRefreshError(null);
     if (conflictRef.current) {
       setSaveState("error");
       return;
@@ -772,10 +778,10 @@ function StickyNoteEditor({
   }, [scheduleSave, selectedPageId]);
 
   const finish = useCallback(async () => {
-    if (closingRef.current) return;
-    closingRef.current = true;
+    if (busyRef.current) return;
+    busyRef.current = true;
     clearAutosaveTimer();
-    setClosing(true);
+    setPendingAction("closing");
     const value = commitPageName();
     const signature = notebookSignature(value);
     const saved = await enqueueSave(value, failedValueRef.current === signature);
@@ -784,20 +790,34 @@ function StickyNoteEditor({
       onClose();
       return;
     }
-    closingRef.current = false;
-    setClosing(false);
+    busyRef.current = false;
+    setPendingAction(null);
   }, [clearAutosaveTimer, commitPageName, enqueueSave, onClose]);
 
   const reloadLatest = async () => {
-    if (!window.confirm("Reload the latest saved notes? Your unsaved changes in this window will be discarded.")) return;
+    if (busyRef.current) return;
+    const hasUnsavedChanges = conflictRef.current
+      || queuedRequestCountRef.current > 0
+      || failedValueRef.current !== null
+      || notebookSignature(draftRef.current) !== lastQueuedRef.current
+      || (pageNameRef.current.trim() || selectedPage.name) !== selectedPage.name;
+    if (
+      hasUnsavedChanges
+      && !window.confirm("Reload the latest saved notes? Your unsaved changes in this window will be discarded.")
+    ) return;
+
+    const resumeAutosave = autosaveTimerRef.current !== null;
     clearAutosaveTimer();
-    closingRef.current = true;
-    setClosing(true);
-    ++requestVersionRef.current;
+    const controller = new AbortController();
+    refreshControllerRef.current = controller;
+    busyRef.current = true;
+    setPendingAction("refreshing");
+    setRefreshError(null);
     try {
       await queueRef.current;
-      const saved = await onReload();
-      if (!mountedRef.current) return;
+      if (controller.signal.aborted) return;
+      const saved = await onReload(controller.signal);
+      if (controller.signal.aborted) return;
       savedRevisionRef.current = saved.revision;
       conflictRef.current = false;
       failedValueRef.current = null;
@@ -808,18 +828,19 @@ function StickyNoteEditor({
       const page = saved.pages.find((candidate) => candidate.id === selectedPageId) ?? saved.pages[0];
       pageNameRef.current = page.name;
       setPageName(page.name);
-      onSelectedPageChange(page.id);
+      if (page.id !== selectedPageId) onSelectedPageChange(page.id);
       setSaveConflict(false);
       setSaveError(null);
       setSaveState("saved");
     } catch (error) {
-      if (mountedRef.current) {
-        setSaveState("error");
-        setSaveError(errorMessage(error, "Unable to reload these notes."));
+      if (!controller.signal.aborted) {
+        if (resumeAutosave) scheduleSave(draftRef.current);
+        setRefreshError(errorMessage(error, "Unable to refresh these notes."));
       }
     } finally {
-      closingRef.current = false;
-      if (mountedRef.current) setClosing(false);
+      refreshControllerRef.current = null;
+      busyRef.current = false;
+      if (mountedRef.current) setPendingAction(null);
     }
   };
 
@@ -828,6 +849,7 @@ function StickyNoteEditor({
     return () => {
       mountedRef.current = false;
       clearAutosaveTimer();
+      refreshControllerRef.current?.abort();
       interactionCleanupRef.current?.();
       document.documentElement.classList.remove(
         "scoped-note-moving",
@@ -1191,7 +1213,7 @@ function StickyNoteEditor({
       role="dialog"
       aria-labelledby={headingId}
       aria-describedby={descriptionId}
-      aria-busy={saveState === "saving" || closing}
+      aria-busy={saveState === "saving" || busy}
       data-editor-key={editorKey}
       data-pinned={pinned ? "true" : "false"}
       onSubmit={submit}
@@ -1231,6 +1253,16 @@ function StickyNoteEditor({
           <button
             type="button"
             className="scoped-note-window-control"
+            aria-label="Refresh notes"
+            title="Fetch the latest saved notes from Muxdeck"
+            disabled={busy}
+            onClick={() => void reloadLatest()}
+          >
+            <RefreshIcon />
+          </button>
+          <button
+            type="button"
+            className="scoped-note-window-control"
             aria-label={`${pinned ? "Unpin" : "Pin"} ${scope} note`}
             aria-pressed={pinned}
             title={pinned
@@ -1246,7 +1278,7 @@ function StickyNoteEditor({
             type="submit"
             className="scoped-note-window-control"
             aria-label="Save and close note"
-            disabled={closing}
+            disabled={busy}
           >
             <CloseIcon />
           </button>
@@ -1263,7 +1295,7 @@ function StickyNoteEditor({
               aria-label={`Resize note to ${NOTE_SIZE_LABELS[preset]}`}
               aria-pressed={activeSizePreset === preset}
               title={`${NOTE_SIZE_LABELS[preset]} (${SCOPED_NOTE_SIZE_PRESETS[preset].width} × ${SCOPED_NOTE_SIZE_PRESETS[preset].height}), fitted to your screen`}
-              disabled={closing}
+              disabled={busy}
               onClick={() => applySizePreset(preset)}
             >
               <span className="scoped-note-size-full">{NOTE_SIZE_LABELS[preset]}</span>
@@ -1277,7 +1309,7 @@ function StickyNoteEditor({
             className="scoped-note-page-name scoped-note-default-size"
             aria-label="Default note opening size"
             value={defaultSize}
-            disabled={closing}
+            disabled={busy}
             onChange={(event) => {
               if (validNoteDefaultSize(event.target.value)) onDefaultSizeChange(event.target.value);
             }}
@@ -1299,7 +1331,7 @@ function StickyNoteEditor({
           className="scoped-note-page-control"
           aria-label="Previous note page"
           title="Previous page"
-          disabled={selectedIndex === 0 || closing}
+          disabled={selectedIndex === 0 || busy}
           onClick={() => selectPage(draft.pages[selectedIndex - 1]?.id)}
         >
           <ArrowLeftIcon />
@@ -1311,12 +1343,14 @@ function StickyNoteEditor({
           maxLength={MAX_SCOPED_NOTE_PAGE_NAME_LENGTH}
           aria-label="Page name"
           title="Name this page"
-          disabled={closing}
+          disabled={busy}
           onChange={(event) => {
             pageNameRef.current = event.target.value;
             setPageName(event.target.value);
           }}
-          onBlur={() => commitPageName()}
+          onBlur={() => {
+            if (!busyRef.current) commitPageName();
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault();
@@ -1331,7 +1365,7 @@ function StickyNoteEditor({
           className="scoped-note-page-control"
           aria-label="Next note page"
           title="Next page"
-          disabled={selectedIndex >= draft.pages.length - 1 || closing}
+          disabled={selectedIndex >= draft.pages.length - 1 || busy}
           onClick={() => selectPage(draft.pages[selectedIndex + 1]?.id)}
         >
           <ChevronRightIcon />
@@ -1341,7 +1375,7 @@ function StickyNoteEditor({
           className="scoped-note-page-control"
           aria-label="Add note page"
           title="Add page"
-          disabled={draft.pages.length >= MAX_SCOPED_NOTE_PAGES || closing}
+          disabled={draft.pages.length >= MAX_SCOPED_NOTE_PAGES || busy}
           onClick={addPage}
         >
           <PlusIcon />
@@ -1352,7 +1386,7 @@ function StickyNoteEditor({
           aria-label={`${sidebarOpen ? "Hide" : "Show"} page sidebar`}
           aria-expanded={sidebarOpen}
           title={`${sidebarOpen ? "Hide" : "Show"} page list`}
-          disabled={closing}
+          disabled={busy}
           onClick={() => onSidebarOpenChange(!sidebarOpen)}
         >
           <ListIcon />
@@ -1365,7 +1399,7 @@ function StickyNoteEditor({
           title={draft.pages.length === 1
             ? "A notebook must keep one page"
             : "Delete current page"}
-          disabled={draft.pages.length === 1 || closing}
+          disabled={draft.pages.length === 1 || busy}
           onClick={deleteSelectedPage}
         >
           <TrashIcon />
@@ -1381,7 +1415,7 @@ function StickyNoteEditor({
                 type="button"
                 aria-label="Add note page from sidebar"
                 title="Add page"
-                disabled={draft.pages.length >= MAX_SCOPED_NOTE_PAGES || closing}
+                disabled={draft.pages.length >= MAX_SCOPED_NOTE_PAGES || busy}
                 onClick={addPage}
               >
                 <PlusIcon />
@@ -1394,6 +1428,7 @@ function StickyNoteEditor({
                   type="button"
                   className={page.id === selectedPage.id ? "active" : ""}
                   aria-current={page.id === selectedPage.id ? "page" : undefined}
+                  disabled={busy}
                   onClick={() => selectPage(page.id)}
                   title={`${index + 1}. ${page.name}`}
                 >
@@ -1420,7 +1455,7 @@ function StickyNoteEditor({
             ref={textareaRef}
             id={textareaId}
             value={selectedPage.content}
-            disabled={closing}
+            disabled={busy}
             placeholder="Pin a reminder, command, handoff, or next step..."
             onChange={(event) => updateSelectedPageContent(event.target.value)}
           />
@@ -1431,17 +1466,18 @@ function StickyNoteEditor({
 
       <div className="scoped-note-editor-meta">
         <span
-          className={`scoped-note-save-state ${saveState}`}
+          className={`scoped-note-save-state ${refreshError ? "error" : saveState}`}
           role="status"
           aria-live="polite"
         >
-          {saveState === "saved"
+          {pendingAction === "refreshing" ? "Refreshing..."
+            : refreshError ?? (saveState === "saved"
             ? "Saved"
             : saveState === "pending"
               ? "Waiting to save..."
               : saveState === "saving"
                 ? "Saving..."
-                : saveError || "Save failed"}
+                : saveError || "Save failed")}
         </span>
         <span>{selectedPage.content.length.toLocaleString()} characters</span>
       </div>
@@ -1450,7 +1486,7 @@ function StickyNoteEditor({
         <button
           type="button"
           className="secondary-button"
-          disabled={!selectedPage.content || closing}
+          disabled={!selectedPage.content || busy}
           title="Clear this page's text; captures have their own delete actions"
           onClick={() => {
             updateSelectedPageContent("");
@@ -1459,23 +1495,18 @@ function StickyNoteEditor({
         >
           <TrashIcon /> Clear
         </button>
-        {saveConflict ? (
-          <button type="button" className="secondary-button" disabled={closing}
-            onClick={() => void reloadLatest()}>
-            Reload latest
-          </button>
-        ) : saveState === "error" && (
+        {!saveConflict && saveState === "error" && (
           <button
             type="button"
             className="secondary-button"
-            disabled={closing}
+            disabled={busy}
             onClick={() => void enqueueSave(draftRef.current, true)}
           >
             Retry
           </button>
         )}
-        <button type="submit" className="primary-button" disabled={closing}>
-          {closing ? "Saving..." : "Done"}
+        <button type="submit" className="primary-button" disabled={busy}>
+          {pendingAction === "closing" ? "Saving..." : "Done"}
         </button>
       </div>
       {([
@@ -1684,13 +1715,14 @@ export function ScopedStickyNotes({
     return saved;
   };
 
-  const reloadNote = async (scope: NoteScope, identity: string) => {
-    const saved = scope === "common" ? await getCommonNotebook()
-      : scope === "workspace" ? await getWorkspaceNotebook(identity) : await getSessionNotebook(identity);
+  const reloadNote = async (scope: NoteScope, identity: string, signal: AbortSignal) => {
+    const saved = scope === "common" ? await getCommonNotebook(signal)
+      : scope === "workspace" ? await getWorkspaceNotebook(identity, signal) : await getSessionNotebook(identity, signal);
+    if (signal.aborted) return saved;
     const snapshot = { identity, notebook: saved, loading: false, error: null };
     if (scope === "common") setCommon(snapshot);
-    else if (scope === "workspace" && workspaceId === identity) setWorkspace(snapshot);
-    else if (scope === "session" && sessionName === identity) setSession(snapshot);
+    else if (scope === "workspace") setWorkspace((current) => current.identity === identity ? snapshot : current);
+    else setSession((current) => current.identity === identity ? snapshot : current);
     return saved;
   };
 
@@ -1921,7 +1953,7 @@ export function ScopedStickyNotes({
           defaultSize={defaultSize}
           onDefaultSizeChange={setDefaultSize}
           onSave={(notebook) => saveNote(editor.scope, editor.identity, notebook)}
-          onReload={() => reloadNote(editor.scope, editor.identity)}
+          onReload={(signal) => reloadNote(editor.scope, editor.identity, signal)}
           onClose={() => closeEditor(editor)}
           onPinnedChange={(pinned) => {
             writeNoteWindowPreference(editor.key, {
