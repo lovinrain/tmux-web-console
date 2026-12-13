@@ -62,6 +62,42 @@
   list-style: none;
 }
 
+.recent-session-picker li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 34px);
+  gap: 2px;
+}
+
+.recent-session-picker li[data-dragging] {
+  opacity: .55;
+}
+
+.recent-session-picker li[data-drop]::after {
+  position: absolute;
+  inset-inline: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--cyan);
+  content: "";
+  pointer-events: none;
+}
+
+.recent-session-picker li[data-drop="before"]::after {
+  inset-block-start: -1px;
+}
+
+.recent-session-picker li[data-drop="after"]::after {
+  inset-block-end: -1px;
+}
+
+.recent-session-empty {
+  margin: 0;
+  padding: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .recent-session-picker button {
   display: flex;
   width: 100%;
@@ -80,7 +116,7 @@
   font-size: 13px;
 }
 
-.recent-session-picker button:hover,
+.recent-session-picker button:hover:not(:disabled),
 .recent-session-picker button:focus-visible {
   background: var(--ink-soft);
   border-color: var(--cyan);
@@ -106,6 +142,44 @@
   width: 16px;
   flex: 0 0 auto;
   color: var(--cyan);
+}
+
+.recent-session-picker :is(.recent-session-reorder, .recent-session-remove) {
+  justify-content: center;
+  padding: 4px;
+  color: var(--muted);
+}
+
+.recent-session-picker :is(.recent-session-reorder, .recent-session-remove) > svg {
+  color: inherit;
+}
+
+.recent-session-picker .recent-session-reorder {
+  cursor: grab;
+  touch-action: none;
+}
+
+.recent-session-picker .recent-session-reorder:active {
+  cursor: grabbing;
+}
+
+.recent-session-picker .recent-session-reorder:disabled {
+  opacity: .4;
+  cursor: default;
+}
+
+.recent-session-picker .recent-session-remove:is(:hover, :focus-visible) {
+  color: var(--red);
+}
+
+@media (pointer: coarse) {
+  .recent-session-picker li {
+    grid-template-columns: minmax(0, 1fr) repeat(2, 44px);
+  }
+
+  .recent-session-picker button {
+    min-height: 44px;
+  }
 }
 
 .workspace-recents-header-actions {

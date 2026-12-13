@@ -5257,6 +5257,8 @@ function AppRoutes() {
           name, title: knownSessions.find((session) => session.name === name)?.customTitle,
         }))}
         onSelectRecentSession={selectRecentSession}
+        onReorderRecentSession={sessionNavigationHistory.reorder}
+        onRemoveRecentSession={sessionNavigationHistory.remove}
         mobileMode={mobileConsoleMode}
         onMobileModeChange={setMobileConsoleMode}
         onOpenWorkspaceOverview={sessionsOnly ? undefined : openRecents}

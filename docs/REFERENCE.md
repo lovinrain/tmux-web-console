@@ -331,6 +331,12 @@ and session renames follow their existing visits. The arrows are disabled at
 either end. History retains up to 100 visits for the current page and resets on
 reload or a workspace switch; tab order and staged drafts are preserved.
 
+In `Recent sessions`, drag a row by its move handle or focus the handle and
+press Up or Down to change its position. The trash button removes the row from
+Recent sessions while leaving its tab and tmux session open. After an edit,
+Back moves down the displayed list and Forward moves up. The order stays in
+place as you navigate and lasts for the current page and workspace.
+
 The small session-picker icon beside the workspace name in the top title bar
 opens the floating picker, including when Header or Tabs are hidden. Back and
 Forward arrows inside both session pickers use the same visit history and

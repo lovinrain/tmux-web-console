@@ -177,6 +177,8 @@ interface ConsoleScreenProps {
   onNavigateSessionHistory?: (direction: "back" | "forward") => void;
   recentSessions?: RecentSessionPickerProps["sessions"];
   onSelectRecentSession?: RecentSessionPickerProps["onSelect"];
+  onReorderRecentSession?: RecentSessionPickerProps["onReorder"];
+  onRemoveRecentSession?: RecentSessionPickerProps["onRemove"];
   workspaceOverlayOpen?: boolean;
   mobileMode?: MobileConsoleMode;
   onMobileModeChange?: (mode: MobileConsoleMode) => void;
@@ -791,6 +793,8 @@ export function ConsoleScreen({
   onNavigateSessionHistory,
   recentSessions,
   onSelectRecentSession,
+  onReorderRecentSession,
+  onRemoveRecentSession,
   workspaceOverlayOpen: providedWorkspaceOverlayOpen = false,
   mobileMode,
   onMobileModeChange,
@@ -2036,9 +2040,11 @@ export function ConsoleScreen({
     onNavigateSessionHistory?.(direction);
     window.requestAnimationFrame(() => terminalRef.current?.focus());
   };
-  const recentSessionPicker = recentSessions && onSelectRecentSession ? {
+  const recentSessionPicker = recentSessions && onSelectRecentSession && onReorderRecentSession && onRemoveRecentSession ? {
     sessions: recentSessions,
     activeSession: sessionName,
+    onReorder: onReorderRecentSession,
+    onRemove: onRemoveRecentSession,
     onSelect: (name: string) => {
       onSelectRecentSession(name);
       window.requestAnimationFrame(() => terminalRef.current?.focus());

@@ -3273,7 +3273,7 @@ test("session history works beside the title and in Focus without losing drafts"
 
     await recent.focus();
     await recent.press("Enter");
-    const recentRows = recentPicker.getByRole("button");
+    const recentRows = recentPicker.locator(".recent-session-select");
     await expect(recentRows).toHaveText([first, `Focus switch target${second}`]);
     await expect(recentRows.first()).toHaveAttribute("aria-current", "true");
     await expect(recentRows.first()).toBeFocused();
@@ -3419,6 +3419,35 @@ test("session history works beside the title and in Focus without losing drafts"
     expect(await preservedControls.evaluate((elements) => elements.every((element) => element?.isConnected))).toBe(true);
     expect(inventoryRequests).toEqual([]);
     await preservedControls.dispose();
+
+    await recent.click();
+    await expect(recentRows).toHaveText([first, third, `Focus switch target${second}`]);
+    await recentPicker.getByRole("button", { name: `Reorder ${second}`, exact: true }).dragTo(recentRows.first());
+    await expect(recentRows).toHaveText([`Focus switch target${second}`, first, third]);
+    await expectRoute(page, `/mux/session/${first}`, tabs);
+    await expect(back).toHaveAttribute("title", `Back to ${third}`);
+    await expect(forward).toHaveAttribute("title", `Forward to ${second}`);
+    await recentPicker.getByRole("button", { name: `Remove ${third} from recent sessions` }).click();
+    await expect(recentRows).toHaveText([`Focus switch target${second}`, first]);
+    await expect(recentRows.last()).toBeFocused();
+    await expect(back).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await forward.click();
+    await expectRoute(page, `/mux/session/${second}`, tabs);
+    await back.click();
+    await expectRoute(page, `/mux/session/${first}`, tabs);
+
+    await recent.click();
+    await expect(recentRows).toHaveText([`Focus switch target${second}`, first]);
+    const reorderActive = recentPicker.getByRole("button", { name: `Reorder ${first}`, exact: true });
+    await reorderActive.press("ArrowUp");
+    await expect(recentRows).toHaveText([first, `Focus switch target${second}`]);
+    await expect(reorderActive).toBeFocused();
+    await expect(back).toHaveAttribute("title", `Back to ${second}`);
+    await expect(forward).toBeDisabled();
+    await page.keyboard.press("Escape");
+    expect(await terminalKeydownFrameCount()).toBe(0);
+
     await page.setViewportSize({ width: 390, height: 844 });
     for (const button of [back, forward]) await expect(button).toBeInViewport();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

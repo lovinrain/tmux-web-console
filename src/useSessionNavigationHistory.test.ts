@@ -84,6 +84,68 @@ describe("session navigation history", () => {
     expect(result.current.recentSessions).toEqual(["delta", "beta", "alpha"]);
   });
 
+  it("walks both directions in the edited order and keeps it when selecting a listed session", () => {
+    const { result, visit, travel, update } = setup();
+    visit("beta");
+    visit("gamma");
+    visit("delta");
+    travel("back");
+    act(() => result.current.reorder("gamma", "beta"));
+    expect(result.current.recentSessions).toEqual(["delta", "beta", "gamma", "alpha"]);
+    expect(result.current.previousSession).toBe("alpha");
+    expect(result.current.nextSession).toBe("beta");
+    expect(travel("back")).toBe("alpha");
+    expect(travel("forward")).toBe("gamma");
+    expect(travel("forward")).toBe("beta");
+    visit("delta");
+    expect(result.current.recentSessions).toEqual(["delta", "beta", "gamma", "alpha"]);
+    expect(result.current.nextSession).toBeNull();
+    expect(travel("back")).toBe("beta");
+    update({ workspace: "second" });
+    expect(result.current.recentSessions).toEqual(["beta"]);
+    expect(result.current.previousSession).toBeNull();
+    expect(result.current.nextSession).toBeNull();
+  });
+
+  it("removes all earlier visits to a session until the user selects it again", () => {
+    const { result, visit, travel } = setup();
+    visit("beta");
+    visit("alpha");
+    visit("beta");
+    visit("gamma");
+    act(() => result.current.remove("beta"));
+    expect(result.current.recentSessions).toEqual(["gamma", "alpha"]);
+    expect(travel("back")).toBe("alpha");
+    expect(travel("back")).toBeNull();
+    expect(travel("forward")).toBe("gamma");
+    visit("beta");
+    expect(result.current.recentSessions).toEqual(["beta", "gamma", "alpha"]);
+    expect(travel("back")).toBe("gamma");
+  });
+
+  it("keeps the current position when removing, renaming, or closing sessions around it", () => {
+    const { result, visit, travel, update } = setup();
+    visit("beta");
+    visit("gamma");
+    visit("delta");
+    act(() => result.current.reorder("delta", "beta"));
+    act(() => result.current.remove("delta"));
+    expect(result.current.recentSessions).toEqual(["gamma", "beta", "alpha"]);
+    expect(result.current.previousSession).toBe("alpha");
+    expect(result.current.nextSession).toBe("beta");
+    act(() => {
+      result.current.rename("delta", "renamed");
+      update({ active: "renamed", tabs: ["alpha", "beta", "renamed"] });
+    });
+    expect(result.current.recentSessions).toEqual(["beta", "alpha"]);
+    expect(result.current.previousSession).toBe("alpha");
+    expect(result.current.nextSession).toBe("beta");
+    expect(travel("forward")).toBe("beta");
+    expect(travel("back")).toBe("alpha");
+    visit("renamed");
+    expect(result.current.recentSessions).toEqual(["beta", "renamed", "alpha"]);
+  });
+
   it("removes closed tabs from both directions without changing the current visit", () => {
     const { result, visit, update, travel } = setup();
     visit("beta");
