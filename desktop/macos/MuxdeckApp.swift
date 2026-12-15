@@ -83,6 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let focusedWindow = NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
         return browsers.first { $0.window === focusedWindow || $0.window.attachedSheet === focusedWindow }
     }
+    private var currentNavigator: BrowserWindow? {
+        guard let pair = currentBrowser?.presentation.pair else { return nil }
+        return browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
+    }
 
     init(server: MuxdeckServer, preferences: UserDefaults = .standard) {
         hostedServer = server
@@ -194,6 +198,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         else { browser.webView.reload() }
     }
 
+    @objc private func toggleNavigatorPin(_ item: NSMenuItem) {
+        guard let navigator = currentNavigator else { return }
+        let pin = navigator.window.level != .floating
+        navigator.window.level = pin ? .floating : .normal
+        item.state = pin ? .on : .off
+    }
+
     @objc private func selectWindowTheme(_ item: NSMenuItem) {
         if let id = item.representedObject as? String { currentBrowser?.selectWindowTheme(id) }
     }
@@ -218,6 +229,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let paired = currentBrowser?.presentation.pair != nil
             item.title = paired ? "Join Workspace Windows" : "Split Workspace Across Windows"
             return paired || currentBrowser?.canSplit == true
+        }
+        if item.action == #selector(toggleNavigatorPin(_:)) {
+            let navigator = currentNavigator
+            item.state = navigator?.window.level == .floating ? .on : .off
+            return navigator != nil
         }
         if item.action == #selector(openPreset(_:)), let server = item.representedObject as? MuxdeckServer {
             item.state = server.url == selectedServer.url ? .on : .off
@@ -277,6 +293,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(servers, "Custom Server…", #selector(openCustomServer(_:)), "l")
         let window = menu("Window")
         command(window, "Split Workspace Across Windows", #selector(toggleSplit(_:)), "d", modifiers: [.command, .shift])
+        command(window, "Keep Navigator on Top", #selector(toggleNavigatorPin(_:)), "")
         window.addItem(.separator())
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")

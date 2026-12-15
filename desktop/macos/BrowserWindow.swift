@@ -70,6 +70,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     }
 
     func setPresentation(_ presentation: WorkspaceWindow) {
+        if self.presentation.isNavigator && !presentation.isNavigator {
+            window.level = .normal
+        }
         self.presentation = presentation
         let script = presentation.script
         let nativeWindow = """

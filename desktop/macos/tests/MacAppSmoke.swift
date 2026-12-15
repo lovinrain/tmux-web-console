@@ -49,11 +49,44 @@ struct MacAppSmoke {
             navigator.window.close()
             precondition(session.presentation.pair == nil && session.windowTheme?.selected == "muxdeck")
             print("The Window Theme menu updates only the focused window and follows focus.")
+            await checkNavigatorPin(app: app, delegate: delegate, server: server)
             await checkServers(app: app, delegate: delegate, preferences: preferences, existing: session)
             preferences.removePersistentDomain(forName: profile)
             app.terminate(nil)
         }
         app.run()
+    }
+
+    @MainActor private static func checkNavigatorPin(app: NSApplication, delegate: AppDelegate,
+                                                     server: MuxdeckServer) async {
+        guard let pin = app.windowsMenu?.item(withTitle: "Keep Navigator on Top"), let action = pin.action else {
+            fatalError("The Window menu must contain Keep Navigator on Top")
+        }
+        precondition(!delegate.validateMenuItem(pin) && pin.state == .off)
+
+        let pair = UUID()
+        let session = delegate.openWindow(server: server, url: nil, presentation: .sessions(pair))
+        let navigator = delegate.openWindow(server: server, url: nil, presentation: .navigator(pair))
+        session.window.makeKeyAndOrderFront(nil)
+        await waitFor("the paired session window to become key") { app.keyWindow === session.window }
+        precondition(delegate.validateMenuItem(pin) && pin.state == .off && navigator.window.level == .normal)
+        precondition(app.sendAction(action, to: pin.target, from: pin))
+        precondition(navigator.window.level == .floating && !navigator.window.hidesOnDeactivate)
+        precondition(session.window.level == .normal && app.keyWindow === session.window)
+        precondition(delegate.validateMenuItem(pin) && pin.state == .on)
+
+        navigator.window.makeKeyAndOrderFront(nil)
+        await waitFor("the pinned Navigator to become key") { app.keyWindow === navigator.window }
+        precondition(delegate.validateMenuItem(pin) && pin.state == .on)
+        precondition(app.sendAction(action, to: pin.target, from: pin))
+        precondition(navigator.window.level == .normal && pin.state == .off)
+
+        precondition(app.sendAction(action, to: pin.target, from: pin))
+        session.window.close()
+        precondition(navigator.presentation.pair == nil && navigator.window.level == .normal)
+        precondition(!delegate.validateMenuItem(pin) && pin.state == .off)
+        navigator.window.close()
+        print("The Navigator pin follows the active split and clears when the Navigator becomes a combined window.")
     }
 
     @MainActor private static func checkServers(app: NSApplication, delegate: AppDelegate,

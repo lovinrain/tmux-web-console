@@ -40,6 +40,10 @@ remembers the last custom URL, and each open window keeps its own server.
 3. Select a session or pane view in the navigator to show it in the paired
    window. Use macOS window controls to move, tile, or resize either window.
 
+Choose **Window → Keep Navigator on Top** from either half of a split to keep
+its Navigator above other apps’ windows on the same desktop. A checkmark shows
+when the Navigator is pinned. Choose the command again to unpin it.
+
 **File → New Window** (⌘N) opens the Sessions dashboard. A saved workspace's
 **New window** action opens it directly in an independent window. Split each
 workspace separately if you want its own navigator.
