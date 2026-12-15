@@ -4153,11 +4153,14 @@ function AppRoutes() {
     refreshInventory: refreshSessionInventory,
   });
 
+  const needsSessionInventory = Boolean(
+    paneLayoutRoute || newSessionRoute || (desktopWindow?.view === "navigation" && activeRoute),
+  );
   useEffect(() => {
-    if (!parsePaneLayoutRoute(location.path) && !parseNewSessionRoute(location.path)) return;
-    // Pane leaves receive these snapshots rather than opening their own streams.
+    if (!needsSessionInventory) return;
+    // These views receive inventory here without a standalone ConsoleScreen.
     return subscribeToSessionInventory({ onSessions: replaceKnownSessions });
-  }, [location.path, replaceKnownSessions]);
+  }, [needsSessionInventory, replaceKnownSessions]);
 
   const updateKnownSession = useCallback((updatedSession: Session) => {
     if (terminatedSessionsRef.current.some(

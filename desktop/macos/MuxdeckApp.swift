@@ -68,14 +68,37 @@ struct MuxdeckServer {
     private var defaultPort: Int { url.scheme == "https" ? 443 : 80 }
 }
 
+private struct NavigatorShortcut {
+    static let standard = NavigatorShortcut(key: "n", modifiers: [.command, .option])!
+    static let modifierMask: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
+
+    let key: String
+    let modifiers: NSEvent.ModifierFlags
+
+    init?(key: String, modifiers: NSEvent.ModifierFlags) {
+        let normalized = key.lowercased()
+        guard normalized.count == 1, let character = normalized.first, character.isASCII,
+              character.isLetter || character.isNumber, modifiers.contains(.command) else { return nil }
+        self.key = normalized
+        self.modifiers = modifiers.intersection(Self.modifierMask)
+    }
+
+    var label: String {
+        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { modifiers.contains($0.0) }.map { $0.1 }.joined() + key.uppercased()
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private static let selectedServerKey = "selectedServerURL"
     private static let customServerKey = "customServerURL"
+    private static let navigatorShortcutKey = "showNavigatorShortcut"
     private let hostedServer: MuxdeckServer
     private let preferences: UserDefaults
     private var browsers: [BrowserWindow] = []
     private let windowThemeMenu = NSMenu(title: "Window Theme")
+    private var showNavigatorItem: NSMenuItem?
     private var selectedServer: MuxdeckServer {
         preferences.string(forKey: Self.selectedServerKey).flatMap(MuxdeckServer.init) ?? hostedServer
     }
@@ -86,6 +109,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var currentNavigator: BrowserWindow? {
         guard let pair = currentBrowser?.presentation.pair else { return nil }
         return browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
+    }
+    private var navigatorShortcut: NavigatorShortcut {
+        guard let stored = preferences.dictionary(forKey: Self.navigatorShortcutKey),
+              let key = stored["key"] as? String, let modifiers = stored["modifiers"] as? UInt,
+              let shortcut = NavigatorShortcut(key: key, modifiers: NSEvent.ModifierFlags(rawValue: modifiers)),
+              conflictingMenuItem(for: shortcut) == nil else { return .standard }
+        return shortcut
     }
 
     init(server: MuxdeckServer, preferences: UserDefaults = .standard) {
@@ -205,6 +235,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         item.state = pin ? .on : .off
     }
 
+    @objc private func showNavigator(_ sender: Any?) {
+        guard let window = currentNavigator?.window else { return }
+        if window.isMiniaturized { window.deminiaturize(sender) }
+        window.makeKeyAndOrderFront(sender)
+    }
+
+    private func conflictingMenuItem(for shortcut: NavigatorShortcut) -> NSMenuItem? {
+        let items = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
+        return items.first { item in
+            item !== showNavigatorItem && item.keyEquivalent.lowercased() == shortcut.key
+                && item.keyEquivalentModifierMask.intersection(NavigatorShortcut.modifierMask) == shortcut.modifiers
+        }
+    }
+
+    private func applyNavigatorShortcut(_ shortcut: NavigatorShortcut) {
+        showNavigatorItem?.keyEquivalent = shortcut.key
+        showNavigatorItem?.keyEquivalentModifierMask = shortcut.modifiers
+    }
+
+    @discardableResult
+    func setNavigatorShortcut(key: String, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard let shortcut = NavigatorShortcut(key: key, modifiers: modifiers),
+              conflictingMenuItem(for: shortcut) == nil else { return false }
+        let stored: [String: Any] = ["key": shortcut.key, "modifiers": shortcut.modifiers.rawValue]
+        preferences.set(stored, forKey: Self.navigatorShortcutKey)
+        applyNavigatorShortcut(shortcut)
+        return true
+    }
+
+    @objc private func openSettings(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Show Navigator Shortcut"
+        alert.informativeText = "Press Command with a letter or number to record a shortcut. You can add other modifiers."
+        var shortcut = navigatorShortcut
+        let value = NSTextField(wrappingLabelWithString: shortcut.label)
+        value.frame = NSRect(x: 0, y: 0, width: 310, height: 36)
+        alert.accessoryView = value
+        let save = alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard NSApp.modalWindow === alert.window, event.modifierFlags.contains(.command) else { return event }
+            guard let key = event.characters(byApplyingModifiers: []),
+                  let pressed = NavigatorShortcut(key: key, modifiers: event.modifierFlags) else {
+                value.stringValue = "Use a letter or number with Command."
+                save.isEnabled = false
+                return nil
+            }
+            if let conflict = self.conflictingMenuItem(for: pressed) {
+                value.stringValue = "\(pressed.label) is already assigned to \(conflict.title)."
+                save.isEnabled = false
+            } else {
+                shortcut = pressed
+                value.stringValue = pressed.label
+                save.isEnabled = true
+            }
+            return nil
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        if alert.runModal() == .alertFirstButtonReturn {
+            setNavigatorShortcut(key: shortcut.key, modifiers: shortcut.modifiers)
+        }
+    }
+
     @objc private func selectWindowTheme(_ item: NSMenuItem) {
         if let id = item.representedObject as? String { currentBrowser?.selectWindowTheme(id) }
     }
@@ -235,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item.state = navigator?.window.level == .floating ? .on : .off
             return navigator != nil
         }
+        if item.action == #selector(showNavigator(_:)) { return currentNavigator != nil }
         if item.action == #selector(openPreset(_:)), let server = item.representedObject as? MuxdeckServer {
             item.state = server.url == selectedServer.url ? .on : .off
         } else if item.action == #selector(openCustomServer(_:)) {
@@ -263,6 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let app = menu("Muxdeck")
         app.addItem(withTitle: "About Muxdeck", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        command(app, "Settings…", #selector(openSettings(_:)), ",")
         app.addItem(.separator())
         app.addItem(withTitle: "Quit Muxdeck", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = menu("File")
@@ -293,12 +389,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(servers, "Custom Server…", #selector(openCustomServer(_:)), "l")
         let window = menu("Window")
         command(window, "Split Workspace Across Windows", #selector(toggleSplit(_:)), "d", modifiers: [.command, .shift])
+        showNavigatorItem = command(window, "Show Navigator", #selector(showNavigator(_:)), "")
         command(window, "Keep Navigator on Top", #selector(toggleNavigatorPin(_:)), "")
         window.addItem(.separator())
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
         NSApp.mainMenu = menuBar
+        applyNavigatorShortcut(navigatorShortcut)
     }
 }
 

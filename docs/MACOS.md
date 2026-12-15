@@ -44,6 +44,11 @@ Choose **Window → Keep Navigator on Top** from either half of a split to keep
 its Navigator above other apps’ windows on the same desktop. A checkmark shows
 when the Navigator is pinned. Choose the command again to unpin it.
 
+Press **⌥⌘N** or choose **Window → Show Navigator** to bring the paired
+Navigator forward and give it keyboard focus, including when it is minimized.
+Change the shortcut in **Muxdeck → Settings…** (⌘,) by pressing a Command
+combination with a letter or number and choosing **Save**.
+
 **File → New Window** (⌘N) opens the Sessions dashboard. A saved workspace's
 **New window** action opens it directly in an independent window. Split each
 workspace separately if you want its own navigator.

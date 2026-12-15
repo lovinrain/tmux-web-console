@@ -103,6 +103,37 @@ test("split windows share temporary tabs and selection while other windows stay 
   await expect(tab(independent, gamma)).toBeVisible();
 });
 
+test("the Navigator follows display title edits in the paired session window", async ({ page, context }) => {
+  await context.unroute("**/api/sessions/stream");
+  const href = `/mux/session/${alpha}?tab=${alpha}&tab=${beta}`;
+  await page.addInitScript(setPresentation, { view: "sessions", pair });
+  await page.goto(href);
+
+  const navigator = await context.newPage();
+  await navigator.addInitScript(setPresentation, { view: "navigation", pair });
+  await navigator.goto(href);
+  const sessionTab = tab(navigator, alpha);
+  await expect(sessionTab).toContainText(alpha);
+  await expect(navigator).toHaveTitle(alpha);
+
+  const editTitle = async (previous: string, title: string) => {
+    await page.getByRole("heading", { name: previous, exact: true }).getByRole("button").click();
+    const dialog = page.getByRole("dialog", { name: "Rename tmux session" });
+    await dialog.getByRole("textbox", { name: "Muxdeck title" }).fill(title);
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("heading", { name: title || alpha, exact: true })).toBeVisible();
+  };
+
+  const title = "Desktop session display title";
+  await editTitle(alpha, title);
+  await expect(sessionTab).toContainText(title);
+  await expect(navigator).toHaveTitle(title);
+
+  await editTitle(title, "");
+  await expect(sessionTab).toContainText(alpha);
+  await expect(navigator).toHaveTitle(alpha);
+});
+
 test("the navigator opens saved pane views on the paired display", async ({ page, context }) => {
   const response = await context.request.post("/mux/api/workspaces", {
     data: {

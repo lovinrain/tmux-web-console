@@ -49,7 +49,7 @@ struct MacAppSmoke {
             navigator.window.close()
             precondition(session.presentation.pair == nil && session.windowTheme?.selected == "muxdeck")
             print("The Window Theme menu updates only the focused window and follows focus.")
-            await checkNavigatorPin(app: app, delegate: delegate, server: server)
+            await checkNavigatorCommands(app: app, delegate: delegate, server: server)
             await checkServers(app: app, delegate: delegate, preferences: preferences, existing: session)
             preferences.removePersistentDomain(forName: profile)
             app.terminate(nil)
@@ -57,11 +57,16 @@ struct MacAppSmoke {
         app.run()
     }
 
-    @MainActor private static func checkNavigatorPin(app: NSApplication, delegate: AppDelegate,
-                                                     server: MuxdeckServer) async {
-        guard let pin = app.windowsMenu?.item(withTitle: "Keep Navigator on Top"), let action = pin.action else {
-            fatalError("The Window menu must contain Keep Navigator on Top")
+    @MainActor private static func checkNavigatorCommands(app: NSApplication, delegate: AppDelegate,
+                                                          server: MuxdeckServer) async {
+        guard let windowMenu = app.windowsMenu, let show = windowMenu.item(withTitle: "Show Navigator"),
+              let pin = windowMenu.item(withTitle: "Keep Navigator on Top"), let action = pin.action,
+              let settings = app.mainMenu?.item(withTitle: "Muxdeck")?.submenu?.item(withTitle: "Settings…") else {
+            fatalError("The Mac menu bar must expose the Navigator commands and Settings")
         }
+        precondition(settings.keyEquivalent == "," && settings.keyEquivalentModifierMask == .command)
+        precondition(show.keyEquivalent == "n" && show.keyEquivalentModifierMask == [.command, .option])
+        precondition(!delegate.validateMenuItem(show))
         precondition(!delegate.validateMenuItem(pin) && pin.state == .off)
 
         let pair = UUID()
@@ -69,6 +74,27 @@ struct MacAppSmoke {
         let navigator = delegate.openWindow(server: server, url: nil, presentation: .navigator(pair))
         session.window.makeKeyAndOrderFront(nil)
         await waitFor("the paired session window to become key") { app.keyWindow === session.window }
+        precondition(delegate.validateMenuItem(show))
+        let modifiers: NSEvent.ModifierFlags = [.command, .control]
+        precondition(delegate.setNavigatorShortcut(key: "j", modifiers: modifiers))
+        precondition(!delegate.setNavigatorShortcut(key: "n", modifiers: .command))
+        precondition(show.keyEquivalent == "j" && show.keyEquivalentModifierMask == modifiers)
+        navigator.window.miniaturize(nil)
+        await waitFor("the Navigator to minimize") { navigator.window.isMiniaturized }
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                                          timestamp: ProcessInfo.processInfo.systemUptime,
+                                          windowNumber: session.window.windowNumber, context: nil,
+                                          characters: "j", charactersIgnoringModifiers: "j", isARepeat: false, keyCode: 38) else {
+            fatalError("Unable to create a key event for the Navigator shortcut")
+        }
+        precondition(app.mainMenu?.performKeyEquivalent(with: event) == true)
+        await waitFor("the shortcut to restore and focus the Navigator") {
+            app.keyWindow === navigator.window && navigator.window.isVisible && !navigator.window.isMiniaturized
+        }
+        print("The custom Show Navigator shortcut restores the Navigator and makes it key.")
+
+        session.window.makeKeyAndOrderFront(nil)
+        await waitFor("the session window to regain focus") { app.keyWindow === session.window }
         precondition(delegate.validateMenuItem(pin) && pin.state == .off && navigator.window.level == .normal)
         precondition(app.sendAction(action, to: pin.target, from: pin))
         precondition(navigator.window.level == .floating && !navigator.window.hidesOnDeactivate)
@@ -84,6 +110,7 @@ struct MacAppSmoke {
         precondition(app.sendAction(action, to: pin.target, from: pin))
         session.window.close()
         precondition(navigator.presentation.pair == nil && navigator.window.level == .normal)
+        precondition(!delegate.validateMenuItem(show))
         precondition(!delegate.validateMenuItem(pin) && pin.state == .off)
         navigator.window.close()
         print("The Navigator pin follows the active split and clears when the Navigator becomes a combined window.")
@@ -125,6 +152,8 @@ struct MacAppSmoke {
 
         let reopened = AppDelegate(server: existing.server, preferences: preferences)
         reopened.installMenus()
+        let showNavigator = app.windowsMenu?.item(withTitle: "Show Navigator")
+        precondition(showNavigator?.keyEquivalent == "j" && showNavigator?.keyEquivalentModifierMask == [.command, .control])
         let file = app.mainMenu?.item(withTitle: "File")?.submenu
         let newWindow = file?.item(withTitle: "New Window")
         guard let newWindow, let action = newWindow.action else { fatalError("Missing New Window command") }
