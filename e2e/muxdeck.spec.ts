@@ -3187,7 +3187,7 @@ test("session name and title copy independently from the console header on deskt
   }
 });
 
-test("session history works beside the title and in Focus without losing drafts", async ({
+test("session history stays before the title and works in Focus without losing drafts", async ({
   page, request,
 }, testInfo) => {
   const first = `${sessionName}-focus-first`;
@@ -3236,8 +3236,12 @@ test("session history works beside the title and in Focus without losing drafts"
     await expect(titleLine.getByRole("group", { name: "Session navigation" })).toBeVisible();
     await expect(back).toBeDisabled();
     await expect(forward).toBeDisabled();
+    const arrowBounds = () => Promise.all([back.boundingBox(), forward.boundingBox()]);
+    const initialBounds = await arrowBounds();
     await page.keyboard.press("Control+Shift+2");
     await expectRoute(page, `/mux/session/${second}`, tabs);
+    await expect(titleLine.getByRole("heading")).toHaveText("Focus switch target");
+    expect(await arrowBounds()).toEqual(initialBounds);
     await expect(back).toHaveAttribute("title", `Back to ${first}`);
     await expect(forward).toBeDisabled();
     await back.focus();
@@ -3396,7 +3400,7 @@ test("session history works beside the title and in Focus without losing drafts"
       await expect(button).toBeInViewport();
       const buttonBox = (await button.boundingBox())!;
       const titleBox = (await titleLine.getByRole("heading").boundingBox())!;
-      expect(buttonBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
+      expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(titleBox.x);
       expect(Math.abs(buttonBox.y + buttonBox.height / 2 - titleBox.y - titleBox.height / 2)).toBeLessThan(2);
       await expect(button).toHaveCSS("background-color", "rgb(233, 227, 216)");
     }
@@ -3521,6 +3525,7 @@ test("closed desktop sidebar opens the floating session jumper outside Focus by 
     await page.getByRole("button", { name: "Light theme", exact: true }).click();
     await page.setViewportSize({ width: 760, height: 900 });
     await expect(switcher).toBeInViewport();
+    await expect(page.locator(".console-session-rename > span")).toBeVisible();
     await expect(switcher).toHaveCSS("background-color", "rgb(233, 227, 216)");
     await page.screenshot({ path: testInfo.outputPath("collapsed-sidebar-switcher-light.png") });
     await toggle.click();

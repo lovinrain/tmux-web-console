@@ -2716,10 +2716,7 @@ export function ConsoleScreen({
             name={sessionName}
             title={session?.customTitle || null}
             onRename={session && onSessionRenamed && !workspaceOverlayOpen ? openRenameEditor : undefined}
-            directory={directoryControl}
-          >
-            <span className={`agent-badge ${classification.tone}`}>{classification.label}</span>
-            {!embedded && !ephemeral && !desktopTerminalFocus
+            navigation={!embedded && !ephemeral && !desktopTerminalFocus
               && (onNavigateSessionHistory || showCollapsedSessionSwitcher) && (
               <SessionNavigationControls
                 back={sessionHistoryBack} forward={sessionHistoryForward}
@@ -2730,6 +2727,9 @@ export function ConsoleScreen({
                 shortcut={directShortcutAria(shortcutBindings["workspace-find-tab"])}
               />
             )}
+            directory={directoryControl}
+          >
+            <span className={`agent-badge ${classification.tone}`}>{classification.label}</span>
           </ConsoleSessionTitle>
           {fileBrowserTarget && !filesOpen && !mobileLayout && (
             <button type="button" className="console-files-foreground"

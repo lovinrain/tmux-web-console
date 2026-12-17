@@ -35,9 +35,20 @@
   }
 
   html[data-theme][data-palette] .console-header-compact > .console-identity {
+    container: console-identity / inline-size;
     min-width: 0;
     grid-column: 2;
     grid-row: 1;
+  }
+
+  @container console-identity (max-width: 340px) {
+    .console-identity .console-title-line {
+      gap: 4px;
+    }
+
+    .console-session-switcher-button > span {
+      display: none;
+    }
   }
 
   html[data-theme][data-palette] .console-header-compact > .work-links-control {

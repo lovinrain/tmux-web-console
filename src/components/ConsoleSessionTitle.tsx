@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CheckIcon, CloseIcon, EditIcon, WindowCopyIcon } from "../icons";
 
 type CopyField = "name" | "title";
 type CopyResult = { field: CopyField; status: "done" | "manual" };
 
-export function ConsoleSessionTitle({ name, title, onRename, directory, children }: {
+export function ConsoleSessionTitle({ name, title, onRename, navigation, directory, children }: {
   name: string;
   title: string | null;
   onRename?: () => void;
+  navigation?: ReactNode;
   directory: ReactNode;
   children?: ReactNode;
 }) {
@@ -18,7 +19,8 @@ export function ConsoleSessionTitle({ name, title, onRename, directory, children
   const titleButtonRef = useRef<HTMLButtonElement>(null);
   const manualRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  // Invalidate old requests before the new title can receive a copy click.
+  useLayoutEffect(() => {
     setCopied(null);
     return () => { copyRequestRef.current += 1; };
   }, [name, title]);
@@ -67,6 +69,7 @@ export function ConsoleSessionTitle({ name, title, onRename, directory, children
 
   return <>
     <div className="console-title-line">
+      {navigation}
       <h1 title={displayTitle} aria-label={onRename ? displayTitle : undefined}>
         {onRename ? (
           <button

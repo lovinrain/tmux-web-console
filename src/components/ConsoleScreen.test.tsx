@@ -2753,7 +2753,7 @@ describe("ConsoleScreen session identity", () => {
     expect(screen.getByRole("main")).toHaveAttribute("data-composer-visible", "false");
   });
 
-  it("places session history beside the title and navigates without entering Focus", async () => {
+  it("places session history before the title and navigates without entering Focus", async () => {
     const currentSession = session("251");
     const onSessionsChange = vi.fn();
     const onNavigateSessionHistory = vi.fn();
@@ -2771,7 +2771,7 @@ describe("ConsoleScreen session identity", () => {
     expect(screen.getByRole("navigation", { name: "Quick sessions" })).toBeVisible();
     expect(onSessionsChange).toHaveBeenCalledWith([currentSession]);
     const navigation = within(title.parentElement!).getByRole("group", { name: "Session navigation" });
-    expect(navigation.previousElementSibling).toHaveClass("agent-badge");
+    expect(navigation.nextElementSibling).toBe(title);
     const back = within(navigation).getByRole("button", { name: "Back to previous session" });
     const forward = within(navigation).getByRole("button", { name: "Forward to next session" });
     expect(back).toBeDisabled();
