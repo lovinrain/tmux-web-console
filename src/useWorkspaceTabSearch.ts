@@ -8,6 +8,7 @@ interface WorkspaceTabSearchOptions {
   workspaceId: string | null;
   temporaryTerminalKey: string;
   openSessionCount: number;
+  standalone: boolean;
   getLocation: () => { path: string };
   workspaceRef: RefObject<Pick<SessionWorkspaceState, "openSessions">>;
 }
@@ -18,6 +19,7 @@ export function useWorkspaceTabSearch({
   workspaceId,
   temporaryTerminalKey,
   openSessionCount,
+  standalone,
   getLocation,
   workspaceRef,
 }: WorkspaceTabSearchOptions) {
@@ -38,14 +40,14 @@ export function useWorkspaceTabSearch({
     if (
       !isWorkspaceRoute(getLocation().path)
       || workspaceRef.current.openSessions.length === 0
-      || isCompactWorkspaceViewport()
+      || (!standalone && isCompactWorkspaceViewport())
       || document.querySelector('[aria-modal="true"]')
     ) return;
     setPresentation((current) => ({
       ...current, open: true, floating: options?.floating ?? current.floating,
       focusRequest: current.focusRequest + 1,
     }));
-  }, [getLocation, workspaceRef]);
+  }, [getLocation, standalone, workspaceRef]);
 
   useEffect(() => {
     if (presentation.open && openSessionCount === 0) setOpen(false);

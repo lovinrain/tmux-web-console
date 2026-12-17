@@ -17855,6 +17855,46 @@ html.history-resizing * {
   display: grid;
 }
 
+.desktop-workspace-navigation[data-navigator-layout="tiles"] :is(.workspace-tab-list, .workspace-tab-group-tabs) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--navigator-tile-width, 20rem)), 1fr));
+  align-content: start;
+}
+
+.desktop-workspace-navigation[data-navigator-layout="tiles"] [data-tab-actions-visible="false"] {
+  --navigator-tile-width: 15rem;
+}
+
+.desktop-workspace-navigation[data-navigator-layout="tiles"] :is(.workspace-tab-group, .workspace-tab-separator) {
+  grid-column: 1 / -1;
+}
+
+.desktop-workspace-navigation[data-navigator-layout="tiles"] .workspace-tab[data-session-parent] {
+  width: 100%;
+  margin-inline-start: 0;
+}
+
+.desktop-workspace-navigation[data-navigator-layout="tiles"] .workspace-tab > [role="tab"] > .workspace-tab-child-marker {
+  position: static;
+  height: 10px;
+  margin-inline-start: min(calc((var(--workspace-session-depth) - 1) * 5px), 20px);
+}
+
+.desktop-workspace-navigation[data-navigator-layout="tiles"] .workspace-tab-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.desktop-workspace-navigation[data-navigator-layout="tiles"] .workspace-tab :is(
+  .workspace-tab-move, .workspace-tab-window-move, .workspace-tab-window-copy,
+  .workspace-tab-pre-archive, .workspace-tab-terminate, .workspace-tab-close
+) {
+  width: 24px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

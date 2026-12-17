@@ -49,6 +49,10 @@ Navigator forward and give it keyboard focus, including when it is minimized.
 Change the shortcut in **Muxdeck → Settings…** (⌘,) by pressing a Command
 combination with a letter or number and choosing **Save**.
 
+Workspace shortcuts such as `Ctrl+Shift+2` to select the second tab and
+`Ctrl+Shift+;` to find a tab also work in a narrow Navigator. Use
+`Ctrl+Shift+Z` to see the shortcuts available there.
+
 **File → New Window** (⌘N) opens the Sessions dashboard. A saved workspace's
 **New window** action opens it directly in an independent window. Split each
 workspace separately if you want its own navigator.
@@ -59,6 +63,16 @@ other. Closing a native window leaves its tmux sessions running.
 
 The paired views require a server running the frontend that supports split
 workspace windows.
+
+## Set the Navigator layout and text size
+
+With either half of a split focused, open **View → Navigator Layout**. **Tiles**
+arranges tabs across the available width and falls back to one column in a
+narrow window. **List** keeps the original single column.
+
+Use **View → Navigator Text Size** to scale the Navigator. **100%** restores
+its original size. The paired session window keeps its own size. Your most
+recent choices become the defaults for new Navigator windows.
 
 ## Choose a theme for each window
 

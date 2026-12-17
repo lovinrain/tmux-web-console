@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import type { SavedWorkspace } from "../src/api";
 import { WINDOW_THEME_REQUEST_EVENT } from "../src/desktopWindow";
+import { searchWithWorkspaceState } from "../src/workspaceState";
 import { E2E_AUTH_PASSWORD, E2E_AUTH_USERNAME } from "./authFixture";
 
 const socket = process.env.MUXDECK_PLAYWRIGHT_TMUX_SOCKET;
@@ -88,7 +89,20 @@ test("split windows share temporary tabs and selection while other windows stay 
 
   const independent = await context.newPage();
   await independent.goto(href);
-  await tab(navigator, beta).click();
+
+  await navigator.keyboard.press("Control+Shift+Semicolon");
+  await expect(navigator.getByLabel("Search open tabs by title or tmux name")).toBeFocused();
+  await navigator.keyboard.press("Escape");
+  await navigator.keyboard.press("Control+Shift+Digit2");
+  await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+  await navigator.keyboard.press("Control+Shift+KeyZ");
+  const shortcuts = navigator.getByRole("dialog", { name: "Keyboard shortcuts" });
+  await expect(shortcuts).toBeVisible();
+  await expect(shortcuts.getByRole("button", { name: /Open scrollback/ })).toBeDisabled();
+  await navigator.keyboard.press("1");
+  await expect(page).toHaveURL(new RegExp(`/session/${alpha}\\?`));
+
+  await navigator.keyboard.press("Control+Shift+Digit2");
   await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
   await expect(tab(independent, alpha)).toHaveAttribute("aria-selected", "true");
 
@@ -101,6 +115,33 @@ test("split windows share temporary tabs and selection while other windows stay 
   await expect(tab(page, beta)).toHaveAttribute("aria-selected", "true");
   await expect(tab(page, gamma)).toHaveCount(0);
   await expect(tab(independent, gamma)).toBeVisible();
+});
+
+test("the Navigator tiles grouped tabs across the window and reflows at narrow widths", async ({ page }) => {
+  const search = searchWithWorkspaceState("", [alpha, beta, gamma], [
+    { id: "review", name: "Review", color: "cyan", tabs: [alpha, beta], collapsed: false },
+  ], { [beta]: alpha });
+  await page.setViewportSize({ width: 1000, height: 740 });
+  await page.addInitScript(setPresentation, { view: "navigation", pair, layout: "tiles" });
+  await page.goto(`/mux/session/${alpha}${search}`);
+
+  const firstTile = nav(page).locator(`[data-workspace-session-name="${alpha}"]`);
+  const childTile = nav(page).locator(`[data-workspace-session-name="${beta}"]`);
+  await expect(childTile).toHaveAttribute("data-session-parent", alpha);
+  const first = (await firstTile.boundingBox())!;
+  const child = (await childTile.boundingBox())!;
+  expect(child.x).toBeGreaterThan(first.x + first.width);
+  expect(child.y).toBe(first.y);
+  await expect(childTile.getByRole("button", { name: `Close ${beta} quick tab` })).toBeVisible();
+
+  const verticalGap = async () => (await childTile.boundingBox())!.y - (await firstTile.boundingBox())!.y;
+  await page.setViewportSize({ width: 460, height: 740 });
+  await expect.poll(verticalGap).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1000, height: 740 });
+  await tab(page, beta).click();
+  await page.evaluate(setPresentation, { view: "navigation", pair, layout: "list" });
+  await expect(tab(page, beta)).toHaveAttribute("aria-selected", "true");
+  await expect.poll(verticalGap).toBeGreaterThan(0);
 });
 
 test("the Navigator follows display title edits in the paired session window", async ({ page, context }) => {

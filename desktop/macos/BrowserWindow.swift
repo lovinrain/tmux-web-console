@@ -27,6 +27,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     let window: NSWindow
     let webView: WKWebView
     private(set) var presentation: WorkspaceWindow
+    private(set) var navigatorLayout: NavigatorLayout
     private(set) var windowTheme: WindowTheme?
     private let windowID = UUID()
     private weak var app: AppDelegate?
@@ -35,6 +36,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     init(server: MuxdeckServer, presentation: WorkspaceWindow, configuration: WKWebViewConfiguration, app: AppDelegate) {
         self.server = server
         self.presentation = presentation
+        self.navigatorLayout = app.preferredNavigatorLayout
         self.app = app
         // A popup gets its own scripts while sharing the opener's website data store.
         configuration.userContentController = WKUserContentController()
@@ -55,6 +57,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        if presentation.isNavigator { setNavigatorTextSize(app.preferredNavigatorTextSize) }
         titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.updateTitle() }
         }
@@ -72,9 +75,10 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     func setPresentation(_ presentation: WorkspaceWindow) {
         if self.presentation.isNavigator && !presentation.isNavigator {
             window.level = .normal
+            setNavigatorTextSize(100)
         }
         self.presentation = presentation
-        let script = presentation.script
+        let script = presentation.script(navigatorLayout: navigatorLayout)
         let nativeWindow = """
         window.muxdeckNativeWindow = {
             id: '\(windowID.uuidString)',
@@ -87,6 +91,18 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
                                               injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.evaluateJavaScript(script, completionHandler: nil)
         updateTitle()
+    }
+
+    func setNavigatorLayout(_ layout: NavigatorLayout) {
+        guard navigatorLayout != layout else { return }
+        navigatorLayout = layout
+        setPresentation(presentation)
+    }
+
+    var navigatorTextSize: Int { Int((webView.pageZoom * 100).rounded()) }
+
+    func setNavigatorTextSize(_ size: Int) {
+        webView.pageZoom = Double(size) / 100
     }
 
     func receiveWindowTheme(_ message: WKScriptMessage) {

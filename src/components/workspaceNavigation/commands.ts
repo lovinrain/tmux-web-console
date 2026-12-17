@@ -15,6 +15,7 @@ import { activePane, tabTitle } from "./presentation";
 import type { WorkspacePersistenceState } from "./types";
 
 export interface WorkspaceCommandContext {
+  standalone: boolean;
   activeSession: string | null;
   snippetSessionAvailable: boolean;
   newSessionActive: boolean;
@@ -42,18 +43,8 @@ export interface WorkspaceCommandContext {
   onCloseActiveTab?: () => void;
 }
 
-function shortcutCommand(
-  command: Omit<WorkspaceCommand, "run">,
-  shortcutId: ShortcutActionId,
-): WorkspaceCommand {
-  return {
-    ...command,
-    shortcutId,
-    run: () => dispatchShortcutAction(shortcutId),
-  };
-}
-
 export function buildWorkspaceCommands({
+  standalone,
   activeSession,
   snippetSessionAvailable,
   newSessionActive,
@@ -80,6 +71,16 @@ export function buildWorkspaceCommands({
   onToggleConsoleControls,
   onCloseActiveTab,
 }: WorkspaceCommandContext): WorkspaceCommand[] {
+  const shortcutCommand = (
+    command: Omit<WorkspaceCommand, "run">,
+    shortcutId: ShortcutActionId,
+  ): WorkspaceCommand => ({
+    ...command,
+    shortcutId,
+    disabled: standalone || command.disabled,
+    disabledReason: standalone ? "Use this shortcut in the paired session window." : command.disabledReason,
+    run: () => dispatchShortcutAction(shortcutId),
+  });
   const activeSessionLoaded = Boolean(
     activeSession
     && !newSessionActive

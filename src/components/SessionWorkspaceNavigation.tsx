@@ -1896,6 +1896,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
   };
 
   const commandPaletteCommands = buildWorkspaceCommands({
+    standalone,
     activeSession,
     snippetSessionAvailable: !newSessionActive && sessionsByName.has(
       activeSession ?? activePaneSession ?? "",

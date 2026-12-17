@@ -879,6 +879,7 @@ function AppRoutes() {
   const { bindings: shortcutBindings } = useShortcutSettings();
   const { theme } = useTheme();
   const desktopWindow = useDesktopWindow();
+  const navigationOnly = desktopWindow?.view === "navigation";
   const desktopPair = desktopWindow?.pair ?? null;
   const [location, setLocation] = useState(currentLocation);
   const [consoleBars, setConsoleBars] = useState(storedConsoleBars);
@@ -3401,6 +3402,7 @@ function AppRoutes() {
     workspaceId: locationWorkspaceId,
     temporaryTerminalKey,
     openSessionCount: workspace.openSessions.length,
+    standalone: navigationOnly,
     getLocation: currentLocation,
     workspaceRef,
   });
@@ -3413,7 +3415,7 @@ function AppRoutes() {
         || event.isComposing
         || event.keyCode === 229
         || (tabSearchOpen && !tabSearchPresentation.floating)
-        || isCompactWorkspaceViewport()
+        || (!navigationOnly && isCompactWorkspaceViewport())
         || document.querySelector('[aria-modal="true"]')
         || !event.ctrlKey
         || !event.shiftKey
@@ -3437,7 +3439,7 @@ function AppRoutes() {
         event,
         shortcutBindings["view-tab-actions"],
       );
-      const togglesConsoleControls = consoleRoute
+      const togglesConsoleControls = !navigationOnly && consoleRoute
         && matchesDirectShortcut(event, shortcutBindings["view-toggle-console-controls"])
         && knownSessionsRef.current.some((session) => session.name === consoleRoute.sessionName);
       const opensNewSession = matchesDirectShortcut(
@@ -3559,6 +3561,7 @@ function AppRoutes() {
   }, [
     createQuickSession,
     desktopTabActionsVisible,
+    navigationOnly,
     openNewSession,
     openTabSearch,
     setDesktopTabActionsVisible,
@@ -4903,7 +4906,6 @@ function AppRoutes() {
         (sessionName) => workspace.openSessions.includes(sessionName),
       )
     : undefined;
-  const navigationOnly = desktopWindow?.view === "navigation";
   const sessionsOnly = desktopWindow?.view === "sessions";
   const renderWorkspaceNavigation = (
     sessionName: string | null,
@@ -5009,7 +5011,12 @@ function AppRoutes() {
     const activePane = panes.find((pane) => activeWorkspacePane?.layoutId === paneLayout?.id
       && pane.id === activeWorkspacePane?.paneId) ?? panes[0];
     return withWorkspaceSyncNotice(
-      <main className="desktop-workspace-navigation" data-desktop-tabs="vertical" aria-label="Workspace navigator">
+      <main
+        className="desktop-workspace-navigation"
+        data-desktop-tabs="vertical"
+        data-navigator-layout={desktopWindow.layout ?? "list"}
+        aria-label="Workspace navigator"
+      >
         <ActivePaneSessionContext.Provider value={activePane?.session ?? null}>
           {renderWorkspaceNavigation(activeRoute?.sessionName ?? null, activeRoute?.recentsOpen)}
         </ActivePaneSessionContext.Provider>

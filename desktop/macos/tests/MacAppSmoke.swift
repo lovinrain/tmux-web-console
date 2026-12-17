@@ -46,6 +46,7 @@ struct MacAppSmoke {
                 app.keyWindow === session.window && menu.item(withTitle: "Muxdeck dark")?.state == .on
             }
             precondition(menu.item(withTitle: "Paper")?.state == .off)
+            await checkNavigatorAppearance(view: view, delegate: delegate, session: session, navigator: navigator)
             navigator.window.close()
             precondition(session.presentation.pair == nil && session.windowTheme?.selected == "muxdeck")
             print("The Window Theme menu updates only the focused window and follows focus.")
@@ -55,6 +56,29 @@ struct MacAppSmoke {
             app.terminate(nil)
         }
         app.run()
+    }
+
+    @MainActor private static func checkNavigatorAppearance(view: NSMenu, delegate: AppDelegate,
+                                                            session: BrowserWindow, navigator: BrowserWindow) async {
+        guard let layouts = view.item(withTitle: "Navigator Layout")?.submenu,
+              let tiles = layouts.item(withTitle: "Tiles"), let list = layouts.item(withTitle: "List"),
+              let sizes = view.item(withTitle: "Navigator Text Size")?.submenu,
+              let actual = sizes.item(withTitle: "100%"), let larger = sizes.item(withTitle: "125%") else {
+            fatalError("The View menu must offer layout and text size for the Navigator")
+        }
+        precondition(delegate.validateMenuItem(tiles) && tiles.state == .on)
+        precondition(delegate.validateMenuItem(actual) && actual.state == .on)
+        let initialLayout = try? await navigator.webView.evaluateJavaScript("window.muxdeckDesktopWindow.layout")
+        precondition(initialLayout as? String == "tiles")
+
+        precondition(NSApp.sendAction(list.action!, to: list.target, from: list))
+        precondition(NSApp.sendAction(larger.action!, to: larger.target, from: larger))
+        precondition(delegate.validateMenuItem(list) && list.state == .on)
+        precondition(delegate.validateMenuItem(larger) && larger.state == .on)
+        precondition(navigator.webView.pageZoom == 1.25 && session.webView.pageZoom == 1)
+        let changedLayout = try? await navigator.webView.evaluateJavaScript("window.muxdeckDesktopWindow.layout")
+        precondition(changedLayout as? String == "list")
+        print("The View menu sets Navigator layout and size independently of its paired session.")
     }
 
     @MainActor private static func checkNavigatorCommands(app: NSApplication, delegate: AppDelegate,
@@ -72,6 +96,8 @@ struct MacAppSmoke {
         let pair = UUID()
         let session = delegate.openWindow(server: server, url: nil, presentation: .sessions(pair))
         let navigator = delegate.openWindow(server: server, url: nil, presentation: .navigator(pair))
+        precondition(navigator.navigatorLayout == .list && navigator.webView.pageZoom == 1.25)
+        precondition(session.webView.pageZoom == 1)
         session.window.makeKeyAndOrderFront(nil)
         await waitFor("the paired session window to become key") { app.keyWindow === session.window }
         precondition(delegate.validateMenuItem(show))
@@ -109,7 +135,7 @@ struct MacAppSmoke {
 
         precondition(app.sendAction(action, to: pin.target, from: pin))
         session.window.close()
-        precondition(navigator.presentation.pair == nil && navigator.window.level == .normal)
+        precondition(navigator.presentation.pair == nil && navigator.window.level == .normal && navigator.webView.pageZoom == 1)
         precondition(!delegate.validateMenuItem(show))
         precondition(!delegate.validateMenuItem(pin) && pin.state == .off)
         navigator.window.close()

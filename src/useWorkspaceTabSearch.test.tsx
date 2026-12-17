@@ -8,6 +8,7 @@ function options() {
     workspaceId: null as string | null,
     temporaryTerminalKey: "temporary-one",
     openSessionCount: 1,
+    standalone: false,
     getLocation: vi.fn(() => ({ path: "/session/alpha" })),
     workspaceRef: { current: { openSessions: ["alpha"] } },
   };

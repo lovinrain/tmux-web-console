@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import type { ThemePaletteId } from "./themePresets";
 
-type DesktopWindow = { view: "navigation" | "sessions"; pair: string };
+type DesktopWindow =
+  | { view: "navigation"; pair: string; layout?: "tiles" | "list" }
+  | { view: "sessions"; pair: string };
 type WindowThemeChoice = { id: ThemePaletteId; name: string };
 
 export const WINDOW_THEME_REQUEST_EVENT = "muxdeck:window-theme";
