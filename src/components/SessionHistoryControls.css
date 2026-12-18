@@ -23,7 +23,7 @@
 
 .recent-session-picker {
   box-sizing: border-box;
-  width: min(18rem, calc(100vw - 24px));
+  width: min(28rem, calc(100vw - 24px));
   max-height: min(22rem, calc(100dvh - 24px));
   padding: 6px;
   overflow: auto;
