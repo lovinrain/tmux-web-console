@@ -97,7 +97,12 @@ CANCEL_COPY_MODE = 'if-shell -F "#{==:#{pane_mode},copy-mode}" "send-keys -X can
 STAGED_INPUT_TERMINATORS = {"none": b"", "enter": b"\r", "tab": b"\t"}
 APPLICATION_SCROLL_DIRECTIONS = frozenset({"up", "down"})
 APPLICATION_SCROLL_PROFILES = frozenset({"wheel", "alt-wheel", "claude", "codex"})
+SGR_MOUSE_REPORTING = "#{&&:#{mouse_any_flag},#{mouse_sgr_flag}}"
 CLAUDE_SCROLL_SETTLE_SECONDS = 0.22
+# Recent Codex releases resample tmux's mouse option every two seconds.
+CODEX_MOUSE_WAIT_SECONDS = 2.6
+CODEX_MOUSE_IDLE_SECONDS = 3.5
+CODEX_MOUSE_OPTION = "@muxdeck-codex-mouse"
 HISTORY_USER_KEY_PATTERN = re.compile(r"\bUser(\d{1,3})\b")
 HISTORY_USER_OPTION_PATTERN = re.compile(r"^user-keys\[(\d{1,3})\]")
 CLIENT_ATTACH_RETRY_ATTEMPTS = 20
@@ -534,6 +539,7 @@ class TmuxClient:
             else os.environ.get("MUXDECK_TMUX_SOCKET")
         )
         self._history_dispatch_lock = asyncio.Lock()
+        self._legacy_codex_scroll: tuple[str, str] | None = None
         self._client_key_dispatch: bool | None = None
         self._capability_probe_lock = asyncio.Lock()
         self._session_creation_lock = asyncio.Lock()
@@ -1257,17 +1263,15 @@ class TmuxClient:
             f"paste-buffer -r -d -b {buffer_name}"
         )
         if profile == "codex":
-            # Codex accepts SGR events even when it disables mouse capture to
-            # honor tmux's mouse=off. Verify the foreground process here and
-            # inspect its view below: --no-alt-screen also keeps the Ctrl+T
-            # transcript on the normal screen, while inline output ignores wheels.
+            # Only the foreground Codex TUI gets the mouse-off compatibility
+            # path. Its view and the attached pane are verified below.
             receiver_ready = "#{==:#{pane_current_command},codex}"
             rejection_message = (
                 "Codex scrolling requires a foreground Codex full-screen view "
                 "that accepts input. Inline output uses tmux history controls."
             )
         else:
-            receiver_ready = "#{&&:#{mouse_any_flag},#{mouse_sgr_flag}}"
+            receiver_ready = SGR_MOUSE_REPORTING
             rejection_message = (
                 "Application scrolling is unavailable: the active pane must "
                 "have SGR mouse reporting enabled and accept input."
@@ -1279,37 +1283,17 @@ class TmuxClient:
         capture_buffer = (
             f"{buffer_name}-before" if profile == "claude" and verify_movement else None
         )
-        codex_view_buffer = f"{buffer_name}-codex-view" if profile == "codex" else None
+        if profile == "codex":
+            condition = await self._prepare_codex_scroll(
+                client_pid, session_id, condition, rejection_message,
+                f"{buffer_name}-codex-view",
+            )
         commands = f"{CANCEL_COPY_MODE} ; "
         if capture_buffer is not None:
             commands += f"capture-pane -b {capture_buffer} ; "
         commands += wheel_commands
         async with self._command_lock(self._history_dispatch_lock):
             try:
-                if codex_view_buffer is not None:
-                    inspected_pane = await self._dispatch_client_command(
-                        client_pid,
-                        session_id,
-                        f"capture-pane -b {codex_view_buffer} -S 0 -E 0",
-                        condition,
-                        rejection_message=rejection_message,
-                    )
-                    alternate = (
-                        await self.run([
-                            "display-message", "-p", "-t", inspected_pane,
-                            "#{alternate_on}",
-                        ])
-                    ).strip() == "1"
-                    header = await self.run(["show-buffer", "-b", codex_view_buffer])
-                    if not alternate and not header.startswith("/ T R A N S C R I P T"):
-                        raise TmuxError(rejection_message)
-                    # Do not follow an independent client to a different pane
-                    # after inspecting its view. A closed inline overlay will
-                    # ignore a wheel event, never turn it into prompt editing.
-                    same_view = f"#{{==:#{{pane_id}},{inspected_pane}}}"
-                    if alternate:
-                        same_view = f"#{{&&:{same_view},#{{alternate_on}}}}"
-                    condition = f"#{{&&:{condition},{same_view}}}"
                 if profile == "claude" and verify_movement:
                     # Let an immediately preceding PageUp/PageDown or resize
                     # finish painting before measuring this wheel event. Its
@@ -1351,12 +1335,115 @@ class TmuxClient:
                     await asyncio.sleep(CLAUDE_SCROLL_SETTLE_SECONDS)
                 return pane_id
             finally:
-                if codex_view_buffer is not None:
-                    with contextlib.suppress(TmuxError):
-                        await self.run(["delete-buffer", "-b", codex_view_buffer])
                 if capture_buffer is not None:
                     with contextlib.suppress(TmuxError):
                         await self.run(["delete-buffer", "-b", capture_buffer])
+
+    async def _prepare_codex_scroll(
+        self, client_pid: int, session_id: str, condition: str,
+        rejection_message: str, view_buffer: str,
+    ) -> str:
+        async with self._command_lock(self._history_dispatch_lock):
+            try:
+                pane = await self._dispatch_client_command(
+                    client_pid, session_id, f"capture-pane -b {view_buffer} -S 0 -E 0",
+                    condition, rejection_message=rejection_message,
+                )
+                # Pin delivery to the pane we inspected, including clients with
+                # an independent active pane. Recheck all guards at dispatch.
+                condition = f"#{{&&:{condition},#{{==:#{{pane_id}},{pane}}}}}"
+                state = await self.run([
+                    "display-message", "-p", "-t", pane,
+                    ("#{alternate_on}:#{mouse}:#{mouse_any_flag}#{mouse_sgr_flag}:"
+                     f"#{{{CODEX_MOUSE_OPTION}}}"),
+                ])
+                alternate, mouse, reporting, owner = state.strip().split(":", 3)
+                if alternate != "1":
+                    # --no-alt-screen keeps the Ctrl+T transcript on the normal
+                    # screen. Inline output ignores wheels and must be rejected.
+                    header = await self.run(["show-buffer", "-b", view_buffer])
+                    if not header.startswith("/ T R A N S C R I P T"):
+                        raise TmuxError(rejection_message)
+                    return condition
+                condition = f"#{{&&:{condition},#{{alternate_on}}}}"
+                if mouse == "1" and not owner:
+                    return condition
+                token = await self._enable_codex_mouse(session_id, pane, condition, mouse, owner)
+            finally:
+                with contextlib.suppress(TmuxError):
+                    await self.run(["delete-buffer", "-b", view_buffer])
+
+        # Codex 0.178 filters mouse events until it sees mouse=on. Do not hold
+        # up input in unrelated sessions during its two-second refresh cycle.
+        # Another browser can arrive during that wait. The tmux option alone
+        # does not mean the pane has begun accepting wheel events.
+        if reporting != "11":
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + CODEX_MOUSE_WAIT_SECONDS
+            while self._legacy_codex_scroll != (pane, owner) and loop.time() < deadline:
+                await asyncio.sleep(0.08)
+                state = await self.run([
+                    "display-message", "-p", "-t", pane,
+                    "#{mouse}:#{mouse_any_flag}#{mouse_sgr_flag}",
+                ])
+                if state.strip() == "1:11":
+                    break
+                if not state.startswith("1:"):
+                    raise TmuxError(rejection_message)
+            else:
+                # Older versions accept a raw wheel without ever enabling
+                # reporting. Only reuse this fallback during the same burst.
+                self._legacy_codex_scroll = (pane, token)
+                return condition
+        return f"#{{&&:{condition},{SGR_MOUSE_REPORTING}}}"
+
+    async def _enable_codex_mouse(
+        self, session_id: str, pane: str, condition: str, mouse: str, owner: str,
+    ) -> str:
+        # Remember whether this session inherits the global setting. An
+        # explicit "off" and unsetting a local override are different restores.
+        option = CODEX_MOUSE_OPTION
+        if mouse == "0" and not owner:
+            local = (await self.run(["show-options", "-qv", "-t", session_id, "mouse"])).strip()
+            if local not in {"", "off"}:
+                raise TmuxError("tmux mouse setting changed before scrolling")
+            original = local or "inherit"
+            expected = "#{==:#{mouse},0}"
+        elif mouse == "1" and re.fullmatch(r"(inherit|off)-[0-9a-f]+", owner):
+            original = owner.split("-", 1)[0]
+            expected = f"#{{&&:#{{mouse}},#{{==:#{{{option}}},{owner}}}}}"
+        else:
+            raise TmuxError("unknown tmux scroll owner")
+
+        # A short burst, including a held button, shares one mouse activation.
+        # Let tmux run the restore even if Muxdeck or the browser disconnects.
+        # Check ownership at expiry. If someone already turned mouse off,
+        # leave their explicit setting (or their choice to inherit) alone.
+        token = f"{original}-{secrets.token_hex(12)}"
+        reset = (
+            f"set-option -ut {session_id} mouse" if original == "inherit"
+            else f"set-option -t {session_id} mouse off"
+        )
+        owned = f"#{{==:#{{{option}}},{token}}}"
+        restore = (
+            f'if-shell -F -t {session_id} "#{{&&:{owned},#{{mouse}}}}" "{reset}" ; '
+            f'if-shell -F -t {session_id} "{owned}" "set-option -ut {session_id} {option}"'
+        )
+        # run-shell -C expands formats when scheduled. Defer them to if-shell.
+        deferred = shlex.quote(restore.replace("#", "##"))
+        guard = f"#{{&&:{condition},#{{&&:#{{==:#{{session_id}},{session_id}}},{expected}}}}}"
+        activate = (
+            f"run-shell -bC -d {CODEX_MOUSE_IDLE_SECONDS} -t {session_id} {deferred} ; "
+            f"set-option -t {session_id} {option} {token}"
+        )
+        if mouse == "0":
+            activate += f" ; set-option -t {session_id} mouse on"
+        changed = await self.run([
+            "if-shell", "-F", "-t", pane, guard, activate, "display-message -p changed",
+        ])
+        if changed.strip():
+            raise TmuxError("Codex pane or mouse setting changed before scrolling")
+        return token
 
     async def _attached_client_name(self, client_pid: int, session_id: str) -> str:
         matching_rows: list[list[str]] = []

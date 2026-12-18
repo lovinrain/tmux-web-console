@@ -41,7 +41,7 @@ class RecordingScrollTmux(TmuxClient):
             status = "rejected" if self.reject else "ok"
             return f"{status}:4321:$7:%12\n"
         if args[0] == "display-message":
-            return "1\n"
+            return "1:1:11:\n"
         if args[0] == "show-buffer":
             return "/ T R A N S C R I P T\n"
         return ""
@@ -94,7 +94,7 @@ async def test_application_scroll_encodes_only_allowed_wheel_profiles(
     assert ["delete-buffer", "-b", "muxdeck-scroll-abc123"] in tmux.calls
     if profile == "codex":
         assert "#{==:#{pane_id},%12}" in condition
-        assert tmux.calls[-1] == ["delete-buffer", "-b", "muxdeck-scroll-abc123-codex-view"]
+        assert ["delete-buffer", "-b", "muxdeck-scroll-abc123-codex-view"] in tmux.calls
 
 
 @pytest.mark.parametrize(
@@ -246,6 +246,8 @@ async def test_real_application_scroll_uses_client_pane_without_leaking_input(
         "signal.signal(signal.SIGUSR2, disabled)\n"
         "if codex:\n"
         " ctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)\n"
+        " signal.signal(signal.SIGURG, lambda *_: os.write(1, b'\\x1b[?1000h\\x1b[?1006h'))\n"
+        " signal.signal(signal.SIGCONT, lambda *_: os.write(1, b'\\x1b[?1000l\\x1b[?1006l'))\n"
         " os.write(1, b'\\x1b[?1049h\\x1b[?2004h')\n"
         "else: os.write(1, b'\\x1b[?1000h\\x1b[?1006h\\x1b[?2004h')\n"
         "os.write(1, b'\\r\\n'.join(b'HISTORY '+str(i).encode() "
@@ -398,10 +400,61 @@ async def test_real_application_scroll_uses_client_pane_without_leaking_input(
             assert target_log.read_bytes() == before + expected
             assert global_log.read_bytes() == b""
 
+        if profile == "codex":
+            # The new TUI only starts reporting after it samples the session's
+            # mouse option. Do not deliver early, even to a second caller.
+            pid = int(tmux_run("display-message", "-p", "-t", target_pane, "#{pane_pid}"))
+
+            def local_mouse():
+                return tmux_run("show-options", "-qv", "-t", session_id, "mouse")
+
+            def owner():
+                return tmux_run("show-options", "-qv", "-t", session_id, "@muxdeck-codex-mouse")
+
+            def scroll_up():
+                return asyncio.create_task(tmux.navigate_application_scroll(
+                    bridge.client_pid, session_id, "up", profile
+                ))
+
+            assert local_mouse() == ""
+            monkeypatch.setattr("tmux_console.tmux.CODEX_MOUSE_IDLE_SECONDS", 1.5)
+            first = scroll_up()
+            await wait_for(lambda: local_mouse() == "on")
+            first_owner = owner()
+            second = scroll_up()
+            await wait_for(lambda: owner() != first_owner)
+            assert tmux_run("show-options", "-gv", "mouse") == "off"
+            assert target_log.read_bytes() == b""
+            os.kill(pid, signal.SIGURG)
+            assert await asyncio.gather(first, second) == [target_pane, target_pane]
+            await wait_for(lambda: target_log.read_bytes() == b"\x1b[<64;1;2M" * 2)
+            await wait_for(lambda: local_mouse() == "")
+            assert owner() == ""
+            os.kill(pid, signal.SIGCONT)
+            await wait_for(lambda: tmux_run(
+                "display-message", "-p", "-t", target_pane, "#{mouse_any_flag}"
+            ) == "0")
+            # A disconnected caller must not strand a session-local override
+            # or cause an old reset to undo the user's subsequent change.
+            pending = scroll_up()
+            await wait_for(lambda: local_mouse() == "on")
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+            tmux_run("set-option", "-t", session_id, "mouse", "off")
+            await wait_for(lambda: owner() == "")
+            assert local_mouse() == "off"
+            assert target_log.read_bytes() == b"\x1b[<64;1;2M" * 2
+            tmux_run("set-option", "-ut", session_id, "mouse")
+            # Exercise the legacy raw-wheel fallback without a full poll delay.
+            monkeypatch.setattr("tmux_console.tmux.CODEX_MOUSE_WAIT_SECONDS", 0.05)
+
         for mouse in ("off", "on"):
             tmux_run("set-option", "-g", "mouse", mouse)
             await expect_wheel("up")
             await expect_wheel("down")
+            if profile == "codex" and mouse == "off":
+                await wait_for(lambda: local_mouse() == "")
 
         for mode_keys in ("vi", "emacs"):
             tmux_run("set-option", "-w", "-t", target_pane, "mode-keys", mode_keys)

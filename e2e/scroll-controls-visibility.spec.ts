@@ -151,13 +151,22 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
       ? page.getByRole("navigation", { name: "Terminal view controls" })
       : page.getByRole("group", { name: "Terminal input shortcuts" });
     await expect(strip.locator(".scroll-control-icons")).toHaveCount(8);
-    for (const name of ["Tmux Page Up", "Tmux Page Down", "Tmux Line Up", "Tmux Line Down", mobile ? "Raw terminal Page Up" : "PgUp", mobile ? "Raw terminal Page Down" : "PgDn", "Application Scroll Up", "Application Scroll Down"]) {
-      await expect(strip.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
-      await expect(strip.getByRole("button", { name, exact: true })).toBeEnabled();
+    if (mobile) {
+      expect(await strip.evaluate((rail) => rail.clientWidth)).toBe(viewport.width);
+    }
+    for (const name of [mobile ? "Raw terminal Page Up" : "PgUp", mobile ? "Raw terminal Page Down" : "PgDn", "Application Scroll Up", "Application Scroll Down", "Tmux Page Up", "Tmux Page Down", "Tmux Line Up", "Tmux Line Down"]) {
+      const button = strip.getByRole("button", { name, exact: true });
+      // The native family is visible immediately. On phones the remaining
+      // buttons share a horizontally scrolling strip with Ctrl+End and Live.
+      if (mobile && name.startsWith("Tmux")) {
+        await button.evaluate((element) => element.scrollIntoView({ block: "nearest", inline: "center" }));
+      }
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await expect(button).toBeEnabled();
     }
     for (const name of ["Application Scroll Up", "Application Scroll Down"]) {
       const button = strip.getByRole("button", { name });
-      await expect(button).toHaveAttribute("title", /three rows/);
+      await expect(button).toHaveAttribute("title", /one wheel step/);
       await expect(button).toHaveAttribute("data-scroll-preferred", "true");
     }
     await expect(strip.getByRole("button", { name: "Tmux Line Up" })).not.toHaveAttribute("data-scroll-preferred", "true");

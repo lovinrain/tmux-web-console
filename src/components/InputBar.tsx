@@ -1574,7 +1574,7 @@ function TerminalInputShortcuts({
               aria-label={`Application Scroll ${direction === "up" ? "Up" : "Down"}`}
               aria-controls={terminalControlId}
               title={applicationScrollProfile === "codex"
-                ? `Scroll Codex's current page ${direction} by three rows; continues from PgUp/PgDn`
+                ? `Scroll Codex ${direction} by one wheel step from the current PgUp/PgDn position`
                 : `Scroll the application's transcript ${direction} in small steps using its wheel settings${
                 preferredLineScrollMode === "application"
                   ? `. Recommended for ${preferredScrollLabel || "this agent"}` : ""

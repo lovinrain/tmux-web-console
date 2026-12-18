@@ -1363,12 +1363,16 @@ plain native wheel step without requiring a recognized agent. The reply is
 `{type:"applicationScrollNack",id,message}`. This explicitly sends application
 mouse input and requires enabled input in the verified attachment's active pane.
 The `codex` profile requires foreground `codex` and a full-screen view, detected
-from alternate-screen state or its Ctrl+T transcript header;
-it supports Codex's SGR parser even when tmux mouse reporting is off. Other
+from alternate-screen state or its Ctrl+T transcript header.
+For full-screen Codex with tmux mouse mode off, the backend temporarily turns
+it on for that session, waits up to 2.6 seconds for mouse reporting, then sends
+one wheel event. Older Codex builds can accept it without reporting. Tmux
+restores the original local or inherited setting after 3.5 seconds of
+inactivity, including after disconnection. Other
 profiles require SGR mouse reporting. Requests exit tmux copy mode before scrolling and bypass
 custom tmux mouse bindings and synchronized input to other panes. Native step
-size remains subject to the application's settings. Codex 0.157.1 uses fixed
-three-row steps at coordinates inside its transcript column; inline output
+size remains subject to the application's settings. Codex 0.178.0 defaults
+to one row. Inline Codex output
 rejects the request with guidance to use tmux controls or its Ctrl+T transcript.
 
 ## Current limits

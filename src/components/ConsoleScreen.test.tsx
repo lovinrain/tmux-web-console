@@ -1623,7 +1623,7 @@ describe("ConsoleScreen session identity", () => {
         expect(button).toBeVisible();
         expect(button).toBeDisabled();
         expect(button).toHaveAttribute("data-scroll-preferred", "true");
-        expect(button).toHaveAttribute("title", expect.stringContaining("three rows"));
+        expect(button).toHaveAttribute("title", expect.stringContaining("one wheel step"));
       }
     }
     for (const button of screen.getAllByRole("button", { name: "Tmux Line Up" })) {

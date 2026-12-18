@@ -24,7 +24,9 @@ for row in range(400):
     print("Held scroll fixture row " + str(row))
 print("DRAFT_SENTINEL", flush=True)
 tty.setraw(0)
-os.write(1, b"\\x1b[?1049h")
+# Exercise repeat cadence once the TUI is ready. The real CLI test covers
+# starting with mouse reporting off and waiting for Codex to enable it.
+os.write(1, b"\\x1b[?1049h\\x1b[?1000h\\x1b[?1006h")
 deadline = time.monotonic() + 180
 while time.monotonic() < deadline:
     if select.select([0], [], [], 0.5)[0] and not os.read(0, 4096):

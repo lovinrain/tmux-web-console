@@ -17,7 +17,9 @@ const tmux = (...args: string[]) => execFileSync("tmux", ["-L", socket, ...args]
   encoding: "utf8", timeout: 8000,
 }).trim();
 const capture = () => tmux("capture-pane", "-p", "-t", pane);
-const firstRow = () => Number(capture().match(/CODEX_ROW_(\d+)/)?.[1] ?? -1);
+// While Codex redraws after a resize, a missing row must not count as
+// scrolling up. NaN fails both comparisons until a real row appears.
+const firstRow = () => Number(capture().match(/CODEX_ROW_(\d+)/)?.[1]);
 const draft = "DRAFT_SENTINEL_12345";
 
 test.skip(!binary, "Set MUXDECK_NATIVE_CODEX_BINARY to verify the installed Codex CLI");
@@ -111,12 +113,15 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const up = controls.getByRole("button", { name: "Application Scroll Up" });
     const down = controls.getByRole("button", { name: "Application Scroll Down" });
     await expect(up).toHaveAttribute("data-scroll-preferred", "true");
-    await expect(up).toHaveAttribute("title", /three rows/);
-    expect(tmux("display-message", "-p", "-t", pane, "#{mouse_any_flag}:#{mouse_sgr_flag}:#{alternate_on}")).toBe("0:0:1");
-    const beforePage = firstRow();
+    await expect(up).toHaveAttribute("title", /one wheel step/);
+    const mouseState = () => tmux("display-message", "-p", "-t", pane,
+      "#{mouse}:#{mouse_any_flag}:#{mouse_sgr_flag}:#{alternate_on}");
+    await expect.poll(mouseState).toBe("0:0:0:1");
+    let beforePage = NaN;
+    await expect.poll(() => (beforePage = firstRow())).toBeGreaterThan(0);
     await pageUp.click();
     await expect.poll(firstRow).toBeLessThan(beforePage);
-    for (const [button, delta] of [[up, -3], [up, -3], [down, 3], [down, 3]] as const) {
+    for (const [button, delta] of [[up, -1], [up, -1], [down, 1], [down, 1]] as const) {
       const before = firstRow();
       await button.click();
       await expect.poll(firstRow).toBe(before + delta);
@@ -128,12 +133,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await controls.getByRole("button", { name: "Tmux Line Up" }).click();
     await expect.poll(() => tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}")).toBe("1");
     await up.click();
-    await expect.poll(firstRow).toBe(nativePosition - 3);
+    await expect.poll(firstRow).toBe(nativePosition - 1);
     await expect.poll(() => tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}")).toBe("0");
     await pageDown.click();
     await expect.poll(firstRow).toBeGreaterThan(nativePosition);
     expect(capture()).toContain(draft);
     expect(rejected).toEqual([]);
+    await expect.poll(mouseState, { timeout: 7_000 }).toBe("0:0:0:1");
+    expect(tmux("show-options", "-t", session, "mouse")).toBe("mouse off");
     await page.screenshot({ path: testInfo.outputPath("codex-native-scroll.png"), animations: "disabled" });
   });
 }

@@ -1,6 +1,6 @@
 # Terminal page and fine-scrolling verification
 
-Verified on 2026-09-25, with real Codex checks added on 2026-09-27. The controls have two
+Verified on 2026-09-25, with real Codex checks updated on 2026-12-17. The controls have two
 families, because tmux history and an application's internal transcript keep
 separate scroll positions:
 
@@ -38,7 +38,7 @@ editor shortcut precedes the wheel event.
 | Claude Code 2.1.283 | Plain SGR wheel: `ESC[<64;X;YM` up, `ESC[<65;X;YM` down. Uses the same native transcript position as PgUp/PgDn. | One row in the tested default Linux/tmux configuration. `CLAUDE_CODE_SCROLL_SPEED=2` produced two rows. Claude can suppress the first event after reversing direction; the bounded retry below addresses this. |
 | GitHub Copilot CLI 1.0.80 | Alt+SGR wheel: buttons `72` up and `73` down. Wheel and PgUp/PgDn call the same transcript offset callback. | Alt selects exactly one row; ordinary wheel selects three. The callback checks transcript horizontal bounds, including its left sidebar. |
 | Grok CLI 1.0.40 | Plain SGR wheel: buttons `64` up and `65` down. Continues from native PgUp/PgDn while leaving the draft intact. | Default tmux profile is one row per event. `scroll_lines`, `scroll_speed`, and `invert_scroll` apply. Alt does not override those settings. |
-| Codex CLI 0.157.1 | Plain SGR wheel at column 1, row 2, delivered directly to its verified full-screen pane. Continues the same PgUp/PgDn position even with tmux mouse reporting off. | Each wheel step moves three rows. Inline output rejects App requests: use tmux Page/Line or open Codex's Ctrl+T transcript. Inline mode's Ctrl+T pager supports exact one-row Up/k and Down/j; main-view arrows can edit the prompt. |
+| Codex CLI 0.178.0 | Plain SGR wheel at column 1, row 2 of its verified full-screen pane. Continues the same PgUp/PgDn position. | One row by default, configurable via `tui.mouse_scroll_speed`. For inline output use tmux Page/Line or open the Ctrl+T transcript. Main-view arrows can edit the prompt. |
 | Cursor Agent 2026.08.31-4057e58 | Tmux is recommended for the main conversation, which uses Ink Static output; native controls remain enabled. | No native main-conversation wheel/page handler was found. PgUp/PgDn are no-ops in the main input handler. Native line navigation exists in separate diff/list pagers; main-input arrows and control keys edit drafts or recall history. |
 | Shells and other applications | Tmux is recommended; native page and plain-wheel controls remain enabled. | Wheel delivery requires mouse reporting. No application-specific keyboard binding is assumed. |
 
@@ -61,16 +61,29 @@ profile, including generic `wheel`. The backend resolves the attached client's a
 including clients with an independent active pane. Before dispatch it checks
 client/session identity, pane liveness, input permission, mouse reporting
 (`mouse_any_flag`), SGR encoding (`mouse_sgr_flag`), and an empty or copy-mode
-pane mode. Other tmux modes reject the request. Codex is a specific exception
-to the mouse-reporting requirement: it parses SGR events while suppressing mouse
-capture when tmux has `mouse=off`. Its profile instead requires foreground
+pane mode. Other tmux modes reject the request. Codex's profile requires foreground
 `pane_current_command=codex` and a full-screen view, in addition to the same
 attachment, mode, liveness, and input guards. It reads only the first visible
 row into a temporary buffer to recognize the Ctrl+T transcript header when
 `--no-alt-screen` keeps that view on the normal screen; otherwise it requires
 `alternate_on=1`. Dispatch rechecks the inspected pane identity. The temporary
 buffer is always removed. Other programs and ordinary Codex inline output
-cannot use that exception. Copy mode is cancelled before native delivery.
+cannot use that path. Copy mode is cancelled before native delivery.
+
+Codex 0.178.0 discards mouse events while tmux mouse mode is off. For its
+alternate screen, Muxdeck temporarily enables `mouse` on the verified session
+and waits for the pane to report SGR mouse support. Codex checks the setting
+every two seconds. The wait runs outside the shared dispatch lock. After
+2.6 seconds without reporting, Muxdeck sends the same single wheel frame for
+older builds that still accept it. Repeated steps share that result while
+the same pane and temporary setting remain active.
+
+The override affects every client attached to that tmux session. A delayed
+tmux command restores the original explicit off or inherited setting 3.5 seconds
+after the last request, even if the client disconnects. Each step replaces
+the ownership token so earlier timers cannot interrupt a hold. A session
+with mouse already enabled keeps its setting. Global tmux options and Codex
+configuration stay unchanged.
 
 Coordinates are computed from that pane at dispatch time:
 `X = max(1, width - 1)`, `Y = max(1, floor(height / 2))`. This targets the main
@@ -157,7 +170,13 @@ checks are identified separately below.
    generic profile rejected App input. The Codex profile moved `181 → 178 → 181`
    without changing an unsent draft or entering tmux copy mode. PgDn resumed
    paging. The original right-edge coordinate can also miss Codex's bounded
-   transcript column. No user configuration or mouse setting is changed.
+   transcript column.
+
+   On 0.178.0 with tmux mouse off, PgUp worked but the old wheel frame left
+   numbered row 205 in place. With the temporary session setting, desktop
+   and phone checks moved exactly one row up or down per click, preserved
+   the draft, and confirmed mouse mode returned to off. The same desktop
+   check passed with 0.166.0, which accepts wheels without reporting.
 
    `e2e/codex-native-scroll.spec.ts` exercises the real CLI through the browser,
    backend, and tmux at desktop and phone widths, checking visible numbered rows,
@@ -222,6 +241,10 @@ without the pre-scroll pause and passes with it.
   [row deltas and hit testing](https://github.com/openai/codex/blob/rust-v0.157.1/codex-rs/tui/src/transcript_view/input.rs#L179),
   [main viewport](https://github.com/openai/codex/blob/rust-v0.157.1/codex-rs/tui/src/app/owned_transcript.rs#L83),
   and [tmux input policy](https://github.com/openai/codex/blob/rust-v0.157.1/codex-rs/tui/src/tui/keyboard_modes.rs#L209).
+- Codex 0.178.0
+  [event filtering](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/tui/event_stream.rs#L627),
+  [tmux refresh interval](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/tui/size_monitor.rs#L24),
+  and [default step size](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/tui/src/app/owned_transcript.rs#L186).
 
 ## Session-local evidence
 

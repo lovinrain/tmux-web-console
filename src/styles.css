@@ -16361,6 +16361,8 @@ html.history-resizing * {
 
   .console-shell[data-mobile-focus="terminal"] .terminal-view {
     display: grid;
+    /* The live terminal's initial columns must not widen the control strip. */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
 

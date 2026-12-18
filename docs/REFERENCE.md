@@ -245,14 +245,18 @@ affects Claude Code, whose default paging preference is application scrolling.
 Use the adjacent `App↑` / `App↓` controls
 after plain PgUp/PgDn to continue the application's current view. These send
 native wheel steps through the verified attachment and leave tmux copy mode
-when switching back to the application. Codex's full-screen view works even
-when tmux mouse reporting is off; the other profiles require mouse reporting.
+when switching back to the application. In a full-screen Codex session with
+tmux mouse mode off, the first step can take about two seconds. Muxdeck
+temporarily enables mouse mode for that session so Codex can accept the wheel.
+Other attached clients of the same session can see the change. The original
+setting returns automatically after 3.5 seconds without another step.
+Other profiles require mouse reporting.
 Claude lets preceding paging/rendering settle and retries once if its transcript
 did not move, accounting for its wheel direction-change filter. Copilot uses Alt+wheel for one row; Claude and Grok
 move one row at their tested tmux defaults but honor application speed settings.
-Codex moves three rows per App click from the current native page position;
-these are small steps, not exact single-row movements. Its controls target the
-transcript column even on wide terminals. For Codex started with
+Codex 0.178.0 moves one row per App click by default. Its
+`tui.mouse_scroll_speed` setting and older versions can change that distance.
+The controls target the transcript column even on wide terminals. For Codex started with
 `--no-alt-screen`, use the tmux Page/Line family for its inline output, or open
 Codex's Ctrl+T transcript before using App scrolling.
 Other applications use a plain native wheel step. Its distance

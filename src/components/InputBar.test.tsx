@@ -448,7 +448,7 @@ describe("InputBar", () => {
       expect(button).toBeVisible();
       expect(button).toBeEnabled();
       expect(button).toHaveAttribute("data-scroll-preferred", "true");
-      expect(button).toHaveAttribute("title", expect.stringContaining("three rows"));
+      expect(button).toHaveAttribute("title", expect.stringContaining("one wheel step"));
       fireEvent.click(button);
     }
     expect(onScrollApplication).toHaveBeenCalledTimes(4);
