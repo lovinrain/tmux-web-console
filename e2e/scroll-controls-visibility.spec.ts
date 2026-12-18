@@ -201,5 +201,31 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 390, height: 844 
     expect(frames.filter((frame) => frame.type === "applicationScroll").map(({ profile, direction }) => ({ profile, direction })))
       .toEqual([{ profile: "codex", direction: "up" }, { profile: "codex", direction: "down" }, { profile: "codex", direction: "up" }]);
     await page.screenshot({ path: `artifacts/all-eight-controls-codex-${viewport.width}.png`, animations: "disabled" });
+
+    if (mobile) {
+      await page.setViewportSize({ width: 320, height: 600 });
+      await page.getByRole("button", { name: "Enter mobile focus" }).click();
+      const focus = page.getByRole("group", { name: "Mobile terminal focus controls" });
+      await focus.getByRole("button", { name: "Hide mobile terminal buttons" }).click();
+      const scroll = focus.getByRole("group", { name: "Terminal scroll controls" });
+      await expect(scroll.getByRole("button")).toHaveCount(4);
+      await expect(scroll.locator(".scroll-context-icon")).toHaveCount(0);
+      for (const [name, sequence] of [
+        ["Page Up", /\x1b\[5~/],
+        ["Page Down", /\x1b\[6~/],
+        ["Line Up", /\x1b\[<64;\d+;\d+M/],
+        ["Line Down", /\x1b\[<65;\d+;\d+M/],
+      ] as const) {
+        const button = scroll.getByRole("button", { name });
+        await expect(button).toBeInViewport({ ratio: 1 });
+        const box = (await button.boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        const before = input().length;
+        await button.click();
+        await expect.poll(() => input().slice(before)).toMatch(sequence);
+        expect(mode()).toBe("0");
+      }
+    }
   });
 }

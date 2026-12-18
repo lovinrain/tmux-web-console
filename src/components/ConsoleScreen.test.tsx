@@ -2418,6 +2418,42 @@ describe("ConsoleScreen session identity", () => {
     expect(liveTerminalHandle.submit).not.toHaveBeenCalled();
   });
 
+  it("routes the four mobile Focus scroll buttons using the active pane's recommendation", async () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+      matches: query.startsWith("(max-width: 640px)"),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    const codex = { ...session(), panes: [{ ...pane(), command: "codex", alternate_on: true }] };
+    const cursorPane = { ...pane(), id: "%2", command: "cursor-agent" };
+    const view = renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={codex} onBack={vi.fn()} />);
+
+    expect(screen.queryByRole("group", { name: "Terminal scroll controls" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Enter mobile focus" }));
+    const scroll = within(screen.getByRole("group", { name: "Terminal scroll controls" }));
+    const controls = ["Page Up", "Page Down", "Line Up", "Line Down"];
+    expect(scroll.getAllByRole("button")).toHaveLength(4);
+    for (const name of controls) expect(scroll.getByRole("button", { name })).toBeDisabled();
+    act(() => liveTerminalState.onStateChange?.("live"));
+    for (const name of controls) {
+      await act(async () => fireEvent.click(scroll.getByRole("button", { name })));
+    }
+    expect(liveTerminalHandle.send.mock.calls).toEqual([["\x1b[5~"], ["\x1b[6~"]]);
+    expect(liveTerminalHandle.scrollApplication.mock.calls).toEqual([["up", "codex"], ["down", "codex"]]);
+    expect(liveTerminalHandle.navigateHistory).not.toHaveBeenCalled();
+
+    const switched = { ...codex, activePaneId: cursorPane.id, panes: [...codex.panes, cursorPane] };
+    view.rerender(<ThemeProvider>
+      <ConsoleScreen sessionName="test" sessionSnapshot={switched} onBack={vi.fn()} />
+    </ThemeProvider>);
+    expect(scroll.getAllByRole("button")).toHaveLength(4);
+    for (const name of controls) fireEvent.click(scroll.getByRole("button", { name }));
+    expect(liveTerminalHandle.navigateHistory.mock.calls).toEqual([
+      ["page-up"], ["page-down"], ["line-up"], ["line-down"],
+    ]);
+    expect(liveTerminalHandle.send).toHaveBeenCalledTimes(2);
+    expect(liveTerminalHandle.scrollApplication).toHaveBeenCalledTimes(2);
+  });
+
   it("uses raw and tmux history controls and exits distraction-free mode for input", async () => {
     vi.mocked(listSessions).mockResolvedValue([session()]);
     renderWithTheme(

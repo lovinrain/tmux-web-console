@@ -32,15 +32,22 @@
     z-index: 8;
     top: max(8px, env(safe-area-inset-top, 0px));
     right: max(8px, env(safe-area-inset-right, 0px));
+    left: max(8px, env(safe-area-inset-left, 0px));
     display: flex;
-    max-width: calc(100% - 16px);
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 5px;
+    pointer-events: none;
   }
 
   .console-shell[data-ephemeral="true"] .mobile-terminal-focus-actions {
     right: var(--ephemeral-marker-inset);
+  }
+
+  .mobile-terminal-focus-modes,
+  .mobile-terminal-focus-scroll {
+    display: flex;
+    gap: 5px;
   }
 
   .mobile-terminal-focus-actions button {
@@ -58,6 +65,16 @@
     box-shadow: 0 3px 12px #0003;
     font-size: 11px;
     font-weight: 700;
+    pointer-events: auto;
+  }
+
+  .mobile-terminal-focus-scroll button {
+    width: 44px;
+    padding-inline: 0;
+  }
+
+  .mobile-terminal-focus-scroll button:disabled {
+    opacity: 0.5;
   }
 
   .mobile-terminal-focus-actions button:hover,

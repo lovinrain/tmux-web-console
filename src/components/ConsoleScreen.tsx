@@ -1963,9 +1963,10 @@ export function ConsoleScreen({
     }
     return false;
   }, [connection, forgetTmuxScrollTarget, nativeScrollProfile, pane?.id, trackScrollUsed, scrollTargetKey]);
-  const scrollRecommendedTerminal = useCallback((direction: "up" | "down") => {
-    scrollTerminal(direction, preferredScrollMode);
-  }, [preferredScrollMode, scrollTerminal]);
+  const scrollRecommendedTerminal = useCallback(
+    (direction: "up" | "down") => scrollTerminal(direction, preferredScrollMode),
+    [preferredScrollMode, scrollTerminal],
+  );
   const redrawTerminal = useCallback(() => {
     terminalRef.current?.redraw();
   }, []);
@@ -3359,6 +3360,12 @@ export function ConsoleScreen({
           terminalControlId={activeConsoleId}
           shortcutsControlId={focusShortcutsDockId}
           shortcutsOpen={focusShortcutsOpen}
+          scrollMode={preferredScrollMode}
+          scrollEnabled={connection === "live"}
+          scrollLinePending={preferredLineScrollMode === "application" && applicationScrollPendingTargets.has(scrollTargetKey)}
+          scrollRepeatContext={`${scrollRepeatContext}:${preferredScrollMode}`}
+          onScrollPage={scrollRecommendedTerminal}
+          onScrollLine={preferredLineScrollMode === "application" ? scrollApplication : scrollTerminalLine}
           onToggleShortcuts={toggleFocusShortcutsVisibility}
           onInput={() => selectMobileFocus("input")}
           onExit={() => selectMobileFocus("terminal")}
