@@ -15,6 +15,10 @@ html[data-theme][data-palette] .workspace-navigation .workspace-tab[data-ready-u
   font-weight: 700;
 }
 
+html[data-theme][data-palette] .workspace-navigation-vertical .workspace-tab.active[data-ready-unchecked="true"] > [role="tab"] > .workspace-tab-title {
+  background-color: var(--preset-raised);
+}
+
 html[data-theme][data-palette] .workspace-navigation .workspace-mark-unread-button {
   color: var(--workspace-unread-color);
   background: var(--preset-raised);

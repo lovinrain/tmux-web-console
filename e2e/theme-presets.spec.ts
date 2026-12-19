@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { E2E_AUTH_PASSWORD, E2E_AUTH_USERNAME } from "./authFixture";
+import type { SessionInventoryVersion } from "../src/api";
 import { THEME_PALETTES } from "../src/themePresets";
 import type { Session } from "../src/types";
 
@@ -201,7 +202,11 @@ test("unchecked ready names preserve selection and contrast in every palette, su
   const otherName = `${sessionName}-also-ready`;
   execFileSync("tmux", [...tmux, "new-session", "-d", "-s", otherName, "bash", "--noprofile", "--norc"]);
   createdSessions.push(otherName);
-  const inventory = await (await page.request.get("/mux/api/sessions")).json() as { sessions: Session[] };
+  const inventory = await (await page.request.get("/mux/api/sessions")).json() as {
+    sessions: Session[];
+    inventoryVersion: SessionInventoryVersion;
+  };
+  let inventoryRevision = inventory.inventoryVersion.revision;
   const live = inventory.sessions.find((session) => session.name === sessionName)!;
   const otherLive = inventory.sessions.find((session) => session.name === otherName)!;
   expect(live).toBeDefined();
@@ -217,6 +222,7 @@ test("unchecked ready names preserve selection and contrast in every palette, su
   const fulfillInventory = (route: Route) => route.fulfill({
     json: {
       ...inventory,
+      inventoryVersion: { ...inventory.inventoryVersion, revision: inventoryRevision },
       sessions: inventory.sessions.map((session) => session.name === sessionName
         ? snapshot : session.name === otherName ? otherSnapshot : session),
     },
@@ -234,12 +240,13 @@ test("unchecked ready names preserve selection and contrast in every palette, su
       : { ...cursor, latestReadyEvent: cursor.latestReadyEvent + Number(cursor.latestReadyEvent === cursor.lastCheckedEvent) };
     if (current === otherSnapshot) otherSnapshot = { ...current, readyAttention };
     else snapshot = { ...current, readyAttention };
+    inventoryRevision += 1;
     await route.fulfill({ json: { readyAttention } });
   };
   await page.context().route("**/api/sessions/*/attention", fulfillAttention);
   await page.route("**/api/sessions", fulfillInventory);
   await page.goto(`${sessionUrl}&tab=${otherName}&workspace=${workspaceId}`);
-  const actions = page.getByRole("group", { name: "Rename and unread actions", exact: true });
+  const actions = page.getByRole("group", { name: "Workspace and current tab actions", exact: true });
   const rename = actions.getByRole("button", { name: "Rename workspace Unread presentation", exact: true });
   const unread = actions.locator(".workspace-mark-unread-button");
   const expectSharedActionRow = async () => {
@@ -262,6 +269,7 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     readyAttention: { latestReadyEvent: 1, lastCheckedEvent: 0 } };
   otherSnapshot = { ...otherSnapshot, agentState: "waiting_human", agentStateChangedAt: otherLive.agentStateChangedAt + 1,
     readyAttention: { latestReadyEvent: 1, lastCheckedEvent: 0 } };
+  inventoryRevision += 1;
   await expect(tab).toHaveAttribute("data-ready-unchecked", "true", { timeout: 10_000 });
   await expect(otherTab).toHaveAttribute("data-ready-unchecked", "true");
   await expect(tab.getByRole("tab")).toHaveAttribute("aria-selected", "true");
@@ -315,14 +323,29 @@ test("unchecked ready names preserve selection and contrast in every palette, su
         };
         const title = element.querySelector(".workspace-tab-title")!;
         const control = element.querySelector('[role="tab"]')!;
-        const appearance = () => ({
-          background: getComputedStyle(element).backgroundColor,
-          border: getComputedStyle(element).borderTopColor,
-          marker: getComputedStyle(element, "::after").backgroundColor,
-          text: getComputedStyle(title).color,
-          weight: Number(getComputedStyle(title).fontWeight),
-          controlText: getComputedStyle(control).color,
-        });
+        const dot = element.querySelector(".workspace-state-dot")!;
+        const appearance = () => {
+          const rowStyle = getComputedStyle(element);
+          const titleStyle = getComputedStyle(title);
+          const markerStyle = getComputedStyle(element, "::after");
+          const dotStyle = getComputedStyle(dot);
+          const titleBackground = titleStyle.backgroundColor === "rgba(0, 0, 0, 0)"
+            ? rowStyle.backgroundColor : titleStyle.backgroundColor;
+          return {
+            background: rowStyle.backgroundColor,
+            border: rowStyle.borderTopColor,
+            marker: markerStyle.borderInlineStartColor,
+            markerWidth: markerStyle.borderInlineStartWidth,
+            markerContrast: ratio(markerStyle.borderInlineStartColor, rowStyle.backgroundColor),
+            ringStyle: dotStyle.outlineStyle,
+            ringWidth: dotStyle.outlineWidth,
+            ringContrast: ratio(dotStyle.outlineColor, rowStyle.backgroundColor),
+            text: titleStyle.color,
+            textContrast: ratio(titleStyle.color, titleBackground),
+            weight: Number(titleStyle.fontWeight),
+            controlText: getComputedStyle(control).color,
+          };
+        };
         const ready = appearance();
         element.removeAttribute("data-ready-unchecked");
         const normal = appearance();
@@ -335,7 +358,8 @@ test("unchecked ready names preserve selection and contrast in every palette, su
           normalMarker: normal.marker,
           normalText: normal.text,
           normalControlText: normal.controlText,
-          textContrast: ratio(ready.text, ready.background),
+          normalTextContrast: normal.textContrast,
+          normalWeight: normal.weight,
         };
       });
       expect(presentation.background, palette.name).toBe(presentation.normalBackground);
@@ -349,8 +373,17 @@ test("unchecked ready names preserve selection and contrast in every palette, su
       colors.push({ palette: palette.id, ...presentation });
     }
     expect(presentations.map(({ active }) => active), palette.name).toEqual([true, false]);
-    expect(presentations[0].background, palette.name).not.toBe(presentations[1].background);
-    expect(presentations[0].marker, palette.name).not.toBe(presentations[1].marker);
+    const [current, inactive] = presentations;
+    expect(current.background, palette.name).not.toBe(inactive.background);
+    expect(current.normalWeight, palette.name).toBeGreaterThan(inactive.normalWeight);
+    expect(current.normalTextContrast, palette.name).toBeGreaterThanOrEqual(4.5);
+    expect(current.markerWidth, palette.name).toBe("4px");
+    expect(current.markerContrast, palette.name).toBeGreaterThanOrEqual(5);
+    expect(current.ringStyle, palette.name).toBe("solid");
+    expect(current.ringWidth, palette.name).toBe("2px");
+    expect(current.ringContrast, palette.name).toBeGreaterThanOrEqual(5);
+    expect(inactive.markerWidth, palette.name).toBe("0px");
+    expect(inactive.ringStyle, palette.name).toBe("none");
     if (palette.id === "muxdeck") {
       await page.screenshot({ path: testInfo.outputPath("ready-unchecked-muxdeck.png"), animations: "disabled" });
     }
@@ -377,6 +410,9 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     await expectSharedActionRow();
     await page.screenshot({ path: testInfo.outputPath(`rename-unread-row-${key.toLowerCase()}.png`), animations: "disabled" });
   }
+  await expect(tab.locator(".workspace-tab-title")).toBeHidden();
+  await expect(tab.locator(".workspace-state-dot")).toHaveCSS("outline-width", "2px");
+  await expect.poll(() => tab.evaluate((element) => getComputedStyle(element, "::after").borderInlineStartWidth)).toBe("4px");
   await resize.press("End");
 
   await page.getByRole("button", { name: "Vertical session tabs", exact: true }).click();
@@ -423,6 +459,9 @@ test("unchecked ready names preserve selection and contrast in every palette, su
   } finally {
     await peer.close();
   }
+  await otherTab.getByRole("tab").click();
+  await expect(otherTab.locator(".workspace-state-dot")).toHaveCSS("outline-width", "2px");
+  await expect(tab.locator(".workspace-state-dot")).toHaveCSS("outline-style", "none");
 });
 
 test("live console applies presets without reconnecting, input, or tmux resizing", async ({ page }, testInfo) => {
@@ -468,7 +507,7 @@ test("live console applies presets without reconnecting, input, or tmux resizing
 
   // On narrower desktops the chooser lives in the control tray. Its portal
   // must own clicks/Escape and return focus without hiding that opener.
-  await page.setViewportSize({ width: 900, height: 900 });
+  await page.setViewportSize({ width: 672, height: 900 });
   const trayToggle = page.getByRole("button", { name: /Show all console controls/ });
   await trayToggle.click();
   const tray = page.getByRole("group", { name: "All console controls", exact: true });

@@ -395,6 +395,54 @@ html[data-palette]:not([data-palette="muxdeck"]):not([data-palette="paper"]) .wo
   color: color-mix(in srgb, var(--tab-group-color) 65%, var(--preset-text));
 }
 
+html[data-theme][data-palette] .workspace-navigation-vertical :is(
+  .workspace-tab.active:not(.workspace-new-session-tab, [data-tab-move-selected="true"]),
+  .workspace-tab-group.collapsed[data-active-group="true"] > .workspace-tab-group-chip
+) {
+  background-color: color-mix(in srgb, var(--preset-accent) 24%, var(--preset-raised));
+}
+
+.workspace-navigation-vertical .workspace-tab-group[data-active-group="true"] > .workspace-tab-group-chip {
+  position: relative;
+  box-shadow: none;
+}
+
+html[data-theme][data-palette] .workspace-navigation-vertical :is(
+  .workspace-tab.active:not(.workspace-new-session-tab),
+  .workspace-tab-group.collapsed[data-active-group="true"] > .workspace-tab-group-chip
+)::after {
+  position: absolute;
+  inset-block: 5px;
+  inset-inline: 0 auto;
+  width: 0;
+  height: auto;
+  content: "";
+  pointer-events: none;
+  background: transparent;
+  border-inline-start: 4px solid var(--preset-text);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+html[data-theme][data-palette] .workspace-navigation-vertical :is(
+  .workspace-tab.active:not(.workspace-new-session-tab) > [role="tab"],
+  .workspace-tab-group.collapsed[data-active-group="true"] .workspace-tab-group-toggle
+) {
+  color: var(--preset-text);
+}
+
+.workspace-navigation-vertical .workspace-tab.active:not(.workspace-new-session-tab) .workspace-tab-title {
+  font-weight: 750;
+}
+
+.workspace-navigation-vertical :is(
+  .workspace-tab.active:not(.workspace-new-session-tab) > [role="tab"] > .workspace-state-dot,
+  .workspace-tab-group.collapsed[data-active-group="true"] .workspace-tab-group-color
+) {
+  outline: 2px solid var(--preset-text);
+  outline-offset: 2px;
+}
+
 html[data-palette]:not([data-palette="muxdeck"]):not([data-palette="paper"]) .saved-workspaces-empty-mark {
   color: var(--preset-accent);
   background: color-mix(in srgb, var(--preset-accent) 10%, var(--preset-raised));

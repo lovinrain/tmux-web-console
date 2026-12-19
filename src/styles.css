@@ -13545,7 +13545,7 @@ button[data-hold-scroll="true"] {
   [data-desktop-tabs="vertical"] .workspace-navigation-vertical[data-compact="true"]
     .workspace-tab > [role="tab"] {
     min-width: 0;
-    padding-inline: 6px;
+    padding-inline: 9px 6px;
   }
 
   [data-desktop-tabs="vertical"] .workspace-navigation-vertical[data-compact="true"]
