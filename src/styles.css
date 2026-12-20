@@ -3875,8 +3875,7 @@ span.workspace-tab-group-toggle {
   border-left: 1px solid color-mix(in srgb, var(--tab-group-color) 22%, #30382e);
 }
 
-.workspace-tab-group-move,
-.workspace-tab-group-edit {
+:is(.workspace-tab-group-move, .workspace-tab-group-edit, .workspace-tab-group-new-session) {
   display: grid;
   width: 25px;
   flex: 0 0 auto;
@@ -3889,26 +3888,23 @@ span.workspace-tab-group-toggle {
 }
 
 .workspace-tab-group-move + .workspace-tab-group-move,
-.workspace-tab-group-edit {
+.workspace-tab-group-edit,
+.workspace-tab-group-new-session {
   border-left: 1px solid color-mix(in srgb, var(--tab-group-color) 20%, #30382e);
 }
 
-.workspace-tab-group-move:hover:not(:disabled),
-.workspace-tab-group-move:focus-visible,
-.workspace-tab-group-edit:hover,
-.workspace-tab-group-edit:focus-visible {
+:is(.workspace-tab-group-move, .workspace-tab-group-edit, .workspace-tab-group-new-session):is(:hover, :focus-visible):not(:disabled) {
   color: #f4f8f1;
   background: color-mix(in srgb, var(--tab-group-color) 13%, transparent);
   outline: none;
 }
 
-.workspace-tab-group-move:disabled {
+:is(.workspace-tab-group-move, .workspace-tab-group-new-session):disabled {
   cursor: not-allowed;
   opacity: 0.28;
 }
 
-.workspace-tab-group-move svg,
-.workspace-tab-group-edit svg {
+:is(.workspace-tab-group-move, .workspace-tab-group-edit, .workspace-tab-group-new-session) svg {
   width: 12px;
 }
 
@@ -6168,6 +6164,9 @@ span.workspace-tab-group-toggle {
 
 .workspace-recents-tab-group > span button + button {
   border-left: 0;
+}
+
+.workspace-recents-tab-group > span button:last-child {
   border-radius: 0 5px 5px 0;
 }
 
@@ -15621,6 +15620,10 @@ html.history-resizing * {
   .workspace-tab-group-reorder,
   .workspace-tab-group-edit {
     display: none;
+  }
+
+  .workspace-tab-group-new-session {
+    width: 44px;
   }
 
   .workspace-tab-group .workspace-tab {

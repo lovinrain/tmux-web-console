@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addWorkspaceTabsToGroup,
+  appendWorkspaceSession,
   clearClosedWorkspaceHistory,
   closeWorkspaceSession,
   createSessionWorkspace,
@@ -762,6 +763,21 @@ describe("session workspace state", () => {
     expect(addWorkspaceTabsToGroup(result, ["alpha", "gamma"], "target")).toBe(result);
     expect(addWorkspaceTabsToGroup(workspace, ["alpha"], "deleted-group")).toBe(workspace);
     expect(addWorkspaceTabsToGroup(workspace, ["missing"], "target")).toBe(workspace);
+  });
+
+  it("places a reused session tab in the selected group without duplicating it", () => {
+    const group: WorkspaceTabGroup = {
+      id: "review", name: "Review", color: "cyan", collapsed: true, tabs: ["alpha"],
+    };
+    const workspace: SessionWorkspaceState = {
+      openSessions: ["alpha", "gap", "returned"],
+      recentSessions: ["returned", "alpha"],
+      groups: [group],
+    };
+    const result = appendWorkspaceSession(workspace, "returned", group.id);
+    expect(result.openSessions).toEqual(["alpha", "returned", "gap"]);
+    expect(result.groups).toEqual([{ ...group, tabs: ["alpha", "returned"] }]);
+    expect(appendWorkspaceSession(result, "returned", group.id)).toBe(result);
   });
 
   it("does not split the remaining members when regrouping a middle tab", () => {

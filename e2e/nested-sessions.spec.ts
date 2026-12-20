@@ -607,6 +607,54 @@ test("existing branches move through the placement button, drag to nest, and tra
 });
 
 
+test("creates a top-level session at the end of the selected tab group", async ({ page, context }) => {
+  const child = `${sourceName}_new-group-child`;
+  const other = `${sourceName}_new-group-other`;
+  const newName = `${sourceName}_new-in-group`;
+  for (const name of [child, other]) {
+    execFileSync("tmux", [...tmux, "new-session", "-d", "-s", name, "bash", "--noprofile", "--norc"]);
+  }
+  const tabs = [sourceName, child, other];
+  const parents = { [child]: sourceName };
+  const group = { id: "family", name: "Family", color: "cyan", collapsed: true, tabs: [sourceName, child] };
+  const response = await context.request.post("/mux/api/workspaces", {
+    data: { name: "New session in a group", tabs, parents, groups: [group], activeSession: other },
+  });
+  expect(response.ok()).toBe(true);
+  const workspace = (await response.json()).workspace as SavedWorkspace;
+  workspaceIds.push(workspace.id);
+  await page.goto(`/mux/session/${other}?workspace=${workspace.id}`);
+
+  const addSession = { name: "Add a session to Family", exact: true };
+  const target = page.getByText("Muxdeck will open the new shell in the Family tab group.");
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.getByRole("navigation", { name: "Mobile console focus" })
+    .getByRole("button", { name: "Overview" }).click();
+  const overview = page.getByRole("dialog", { name: "Switch sessions" });
+  await overview.getByRole("button", addSession).click();
+  await expect(target).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await overview.getByRole("button", { name: "Close session switcher" }).click();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const family = page.locator('[data-workspace-tab-group-id="family"]');
+  await expect(family.getByRole("tab")).toHaveCount(0);
+  await family.getByRole("button", addSession).click();
+  await expect(target).toBeVisible();
+  await page.getByRole("textbox", { name: /tmux session name/i }).fill(newName);
+  await page.getByRole("button", { name: "Create session", exact: true }).click();
+
+  const newTabs = [sourceName, child, newName, other];
+  const expectedGroup = { ...group, collapsed: false, tabs: [sourceName, child, newName] };
+  await expect(tabRow(page, newName).getByRole("tab")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => readWorkspace(context.request, workspace.id)).toMatchObject({
+    tabs: newTabs, parents, groups: [expectedGroup], activeSession: newName,
+  });
+  await page.reload();
+  await expectTree(page, newTabs, parents);
+  await expect(family.getByRole("tab")).toHaveCount(3);
+});
+
 test("folded groups hide the active tree and move together across synchronized saved views", async ({ page, context }) => {
   const child = `${sourceName}_group-child`;
   const leaf = `${sourceName}_group-leaf`;

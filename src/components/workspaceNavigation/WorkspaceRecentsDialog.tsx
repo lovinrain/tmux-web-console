@@ -37,6 +37,7 @@ import { isCompactWorkspaceViewport } from "./viewport";
 
 export interface WorkspaceRecentsDialogProps extends SessionWorkspaceNavigationProps {
   sessionsByName: Map<string, Session>;
+  groupSessionDisabledReason?: string;
   query: string;
   initialScrollTop: number;
   onQueryChange: (query: string) => void;
@@ -67,6 +68,8 @@ export function WorkspaceRecentsDialog({
   onSaveTabGroup,
   onDeleteTabGroup,
   onMoveTabGroup,
+  onNewSessionInGroup,
+  groupSessionDisabledReason,
   onCloseRecents,
   sessionHistoryBack,
   sessionHistoryForward,
@@ -362,30 +365,45 @@ export function WorkspaceRecentsDialog({
                         <small>{group.tabs.length}</small>
                         <EditIcon />
                       </button>
-                      {onMoveTabGroup && (
-                        <span role="group" aria-label={`Move ${group.name} tab group`}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onMoveTabGroup(group.id, -1);
-                              setReorderAnnouncement(`${group.name} group moved up.`);
-                            }}
-                            disabled={groupStart === 0}
-                            aria-label={`Move ${group.name} group up`}
-                          >
-                            <ArrowUpIcon />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onMoveTabGroup(group.id, 1);
-                              setReorderAnnouncement(`${group.name} group moved down.`);
-                            }}
-                            disabled={groupEnd === openSessions.length - 1}
-                            aria-label={`Move ${group.name} group down`}
-                          >
-                            <ArrowDownIcon />
-                          </button>
+                      {(onMoveTabGroup || onNewSessionInGroup) && (
+                        <span role="group" aria-label={`${group.name} tab group actions`}>
+                          {onMoveTabGroup && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onMoveTabGroup(group.id, -1);
+                                  setReorderAnnouncement(`${group.name} group moved up.`);
+                                }}
+                                disabled={groupStart === 0}
+                                aria-label={`Move ${group.name} group up`}
+                              >
+                                <ArrowUpIcon />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onMoveTabGroup(group.id, 1);
+                                  setReorderAnnouncement(`${group.name} group moved down.`);
+                                }}
+                                disabled={groupEnd === openSessions.length - 1}
+                                aria-label={`Move ${group.name} group down`}
+                              >
+                                <ArrowDownIcon />
+                              </button>
+                            </>
+                          )}
+                          {onNewSessionInGroup && (
+                            <button
+                              type="button"
+                              onClick={() => onNewSessionInGroup(group.id)}
+                              disabled={Boolean(groupSessionDisabledReason)}
+                              aria-label={`Add a session to ${group.name}`}
+                              title={groupSessionDisabledReason ?? `Add a session to ${group.name}`}
+                            >
+                              <PlusIcon />
+                            </button>
+                          )}
                         </span>
                       )}
                     </div>

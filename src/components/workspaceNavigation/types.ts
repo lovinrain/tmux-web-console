@@ -64,6 +64,7 @@ export interface SessionWorkspaceNavigationProps {
   onOpenDashboard: () => void;
   dashboardWindowHref?: string;
   onNewSession?: () => void;
+  onNewSessionInGroup?: (groupId: string) => void;
   onAddSession?: (sessionName: string, open: boolean) => void;
   onQuickNewSession?: () => void | Promise<void>;
   onToggleCallbackSession?: () => void | Promise<void>;

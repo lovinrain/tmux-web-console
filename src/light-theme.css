@@ -2053,10 +2053,7 @@ html[data-theme="light"] .workspace-tab-group-toggle {
 
 html[data-theme="light"] .workspace-tab-group-toggle:hover,
 html[data-theme="light"] .workspace-tab-group-toggle:focus-visible,
-html[data-theme="light"] .workspace-tab-group-move:hover:not(:disabled),
-html[data-theme="light"] .workspace-tab-group-move:focus-visible,
-html[data-theme="light"] .workspace-tab-group-edit:hover,
-html[data-theme="light"] .workspace-tab-group-edit:focus-visible {
+html[data-theme="light"] :is(.workspace-tab-group-move, .workspace-tab-group-edit, .workspace-tab-group-new-session):is(:hover, :focus-visible):not(:disabled) {
   color: #20261e;
   background: color-mix(in srgb, var(--tab-group-color) 17%, transparent);
 }
@@ -2065,14 +2062,14 @@ html[data-theme="light"] .workspace-tab-group-toggle small {
   color: #161a15;
 }
 
-html[data-theme="light"] .workspace-tab-group-move,
-html[data-theme="light"] .workspace-tab-group-edit {
+html[data-theme="light"] :is(.workspace-tab-group-move, .workspace-tab-group-edit, .workspace-tab-group-new-session) {
   color: #596456;
 }
 
 html[data-theme="light"] .workspace-tab-group-reorder,
 html[data-theme="light"] .workspace-tab-group-move + .workspace-tab-group-move,
-html[data-theme="light"] .workspace-tab-group-edit {
+html[data-theme="light"] .workspace-tab-group-edit,
+html[data-theme="light"] .workspace-tab-group-new-session {
   border-color: color-mix(in srgb, var(--tab-group-color) 28%, #c8c1b5);
 }
 

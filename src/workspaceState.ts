@@ -14,6 +14,8 @@ export interface SessionWorkspaceState {
   folds?: WorkspaceTabFold[];
 }
 
+type WorkspaceTabs = Pick<SessionWorkspaceState, "openSessions" | "groups" | "parents" | "folds">;
+
 /** Child session name to its parent; hierarchy is workspace metadata only. */
 export type WorkspaceSessionParents = Record<string, string>;
 
@@ -560,6 +562,17 @@ export function visitWorkspaceSession(
   return { ...workspace, openSessions, recentSessions, groups };
 }
 
+export function appendWorkspaceSession<T extends WorkspaceTabs>(
+  workspace: T,
+  sessionName: string,
+  groupId?: string,
+): T {
+  const nextWorkspace = workspace.openSessions.includes(sessionName)
+    ? workspace
+    : { ...workspace, openSessions: [...workspace.openSessions, sessionName] };
+  return groupId ? addWorkspaceTabsToGroup(nextWorkspace, [sessionName], groupId) : nextWorkspace;
+}
+
 export function insertWorkspaceSessionAfter<
   T extends Pick<SessionWorkspaceState, "openSessions" | "groups" | "parents">,
 >(
@@ -851,10 +864,10 @@ export function stableSortWorkspaceSessionsByWorkingState(
   return { ...workspace, openSessions, groups };
 }
 
-export function setWorkspaceTabGroup(
-  workspace: SessionWorkspaceState,
+export function setWorkspaceTabGroup<T extends WorkspaceTabs>(
+  workspace: T,
   candidate: WorkspaceTabGroup,
-): SessionWorkspaceState {
+): T {
   if (
     !validWorkspaceTabGroupId(candidate.id)
     || workspaceTabGroupNameError(candidate.name)
@@ -913,11 +926,11 @@ export function setWorkspaceTabGroup(
 }
 
 /** Add members using the destination's current metadata and membership. */
-export function addWorkspaceTabsToGroup(
-  workspace: SessionWorkspaceState,
+export function addWorkspaceTabsToGroup<T extends WorkspaceTabs>(
+  workspace: T,
   sessionNames: readonly string[],
   groupId: string,
-): SessionWorkspaceState {
+): T {
   const group = workspace.groups.find((candidate) => candidate.id === groupId);
   if (!group) return workspace;
   const additions = sessionNames.filter((name) => (

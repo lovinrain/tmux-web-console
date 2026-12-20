@@ -131,6 +131,7 @@ import {
   selectQuickSessionWorkspace,
 } from "./newSessionWorkspaceMemory";
 import {
+  appendWorkspaceSession,
   clearClosedWorkspaceHistory,
   closeWorkspaceSession,
   createSessionWorkspace,
@@ -274,18 +275,31 @@ interface WorkspaceSyncProblem {
 
 type NewSessionViewToken = symbol;
 
+interface NewSessionGroupTarget {
+  groupId: string;
+  workspaceId: string | null;
+}
+
 interface RoutedNewSessionScreenProps {
-  onCreated: (name: string, sessionId: string, viewToken: NewSessionViewToken) => void;
+  onCreated: (
+    name: string,
+    sessionId: string,
+    viewToken: NewSessionViewToken,
+    groupTarget?: NewSessionGroupTarget,
+  ) => void;
   onCancel: () => void;
   onActiveChange: (viewToken: NewSessionViewToken, active: boolean) => void;
   sessionNavigation: ReactNode;
   workspaceLoading: boolean;
+  groupTarget?: NewSessionGroupTarget;
+  groupName?: string | null;
   desktopTabOrientation: WorkspaceTabOrientation;
 }
 
 const FROM_DASHBOARD_KEY = "muxdeckFromDashboard";
 const SNIPPETS_FROM_DASHBOARD_KEY = "muxdeckSnippetsFromDashboard";
 const NEW_SESSION_RETURN_SESSION_KEY = "muxdeckNewSessionReturnSession";
+const NEW_SESSION_GROUP_TARGET_KEY = "muxdeckNewSessionGroupTarget";
 const RECENTS_ENTRY_KEY = "muxdeckRecentsEntry";
 const SESSION_BINDINGS_KEY = "muxdeckSessionBindings";
 const DESKTOP_TAB_ORIENTATION_KEY = "muxdeck-desktop-tab-orientation";
@@ -574,6 +588,15 @@ function historyStateRecord(state: unknown): Record<string, unknown> {
     : {};
 }
 
+function newSessionGroupTarget(state: unknown): NewSessionGroupTarget | undefined {
+  const target = historyStateRecord(state)[NEW_SESSION_GROUP_TARGET_KEY];
+  if (!target || typeof target !== "object") return;
+  const { groupId, workspaceId } = target as Partial<NewSessionGroupTarget>;
+  if (typeof groupId === "string" && (workspaceId === null || typeof workspaceId === "string")) {
+    return { groupId, workspaceId };
+  }
+}
+
 function readSessionHistoryBindings(
   state: unknown,
   location: MuxLocation,
@@ -855,6 +878,8 @@ function RoutedNewSessionScreen({
   onActiveChange,
   sessionNavigation,
   workspaceLoading,
+  groupTarget,
+  groupName,
   desktopTabOrientation,
 }: RoutedNewSessionScreenProps) {
   const viewToken = useRef(Symbol("muxdeck-new-session-view")).current;
@@ -866,10 +891,11 @@ function RoutedNewSessionScreen({
 
   return (
     <NewSessionScreen
-      onCreated={(name, sessionId) => onCreated(name, sessionId, viewToken)}
+      onCreated={(name, sessionId) => onCreated(name, sessionId, viewToken, groupTarget)}
       onCancel={onCancel}
       sessionNavigation={sessionNavigation}
       workspaceLoading={workspaceLoading}
+      groupName={groupName}
       desktopTabOrientation={desktopTabOrientation}
     />
   );
@@ -1227,7 +1253,7 @@ function AppRoutes() {
       window.history.state,
       currentLocation(),
     );
-    return withSessionHistoryBindings(
+    const nextState = withSessionHistoryBindings(
       state,
       { path, search },
       knownSessionsRef.current,
@@ -1235,6 +1261,8 @@ function AppRoutes() {
       sourceBindings ? [sourceBindings] : [],
       overrides,
     );
+    if (!parseNewSessionRoute(path)) delete nextState[NEW_SESSION_GROUP_TARGET_KEY];
+    return nextState;
   }, []);
 
   const replaceLocation = useCallback((
@@ -1604,7 +1632,12 @@ function AppRoutes() {
       ),
       created.id,
     );
-    replaceLocation(window.history.state, latestLocation.path, search);
+    const state = historyStateRecord(window.history.state);
+    const groupTarget = newSessionGroupTarget(state);
+    if (groupTarget?.workspaceId === null) {
+      state[NEW_SESSION_GROUP_TARGET_KEY] = { ...groupTarget, workspaceId: created.id };
+    }
+    replaceLocation(state, latestLocation.path, search);
     setLocation({ path: latestLocation.path, search });
   }, [
     recordWorkspaceGroupsSupport,
@@ -2831,20 +2864,30 @@ function AppRoutes() {
     if (target) openSession(target);
   }, [openSession]);
 
-  const openNewSession = useCallback(() => {
+  const openNewSessionView = useCallback((groupId?: string) => {
     const current = currentLocation();
     if (parseNewSessionRoute(current.path)) return;
+    const currentWorkspace = workspaceRef.current;
+    const state: Record<string, unknown> = {};
+    if (groupId !== undefined) {
+      if (!currentWorkspace.groups.some((group) => group.id === groupId)) return;
+      state[NEW_SESSION_GROUP_TARGET_KEY] = {
+        groupId,
+        workspaceId: savedWorkspaceIdFromSearch(current.search),
+      } satisfies NewSessionGroupTarget;
+    }
     const nextSearch = searchWithWorkspaceState(
       current.search,
-      workspace.openSessions,
-      workspace.groups,
-      workspace.parents ?? {}, workspace.folds ?? [],
+      currentWorkspace.openSessions,
+      currentWorkspace.groups,
+      currentWorkspace.parents ?? {}, currentWorkspace.folds ?? [],
     );
     const currentRoute = parseSessionRoute(current.path);
     if (currentRoute && !currentRoute.recentsOpen) {
       replaceLocation(
         {
           ...historyStateRecord(window.history.state),
+          ...state,
           [NEW_SESSION_RETURN_SESSION_KEY]: currentRoute.sessionName,
         },
         newSessionPath(),
@@ -2859,12 +2902,14 @@ function AppRoutes() {
       nextSearch,
     );
     pushLocation(
-      { [FROM_DASHBOARD_KEY]: true },
+      { ...state, [FROM_DASHBOARD_KEY]: true },
       newSessionPath(),
       nextSearch,
     );
     syncLocation();
-  }, [pushLocation, replaceLocation, syncLocation, workspace]);
+  }, [pushLocation, replaceLocation, syncLocation]);
+
+  const openNewSession = useCallback(() => openNewSessionView(), [openNewSessionView]);
 
   const setNewSessionViewActive = useCallback((
     viewToken: NewSessionViewToken,
@@ -2881,29 +2926,27 @@ function AppRoutes() {
     sessionName: string,
     sessionId: string,
     viewToken: NewSessionViewToken,
+    groupTarget?: NewSessionGroupTarget,
   ) => {
     const current = currentLocation();
     const newRoute = parseNewSessionRoute(current.path);
     const ownsCurrentView = Boolean(newRoute)
       && activeNewSessionView.current === viewToken;
-    const currentWorkspace = workspaceRef.current;
+    const placement = ownsCurrentView
+      ? newSessionGroupTarget(window.history.state) ?? groupTarget
+      : groupTarget;
+    if (placement && placement.workspaceId !== savedWorkspaceIdFromSearch(current.search)) return;
+    const insertedWorkspace = appendWorkspaceSession(workspaceRef.current, sessionName, placement?.groupId);
     const nextWorkspace = ownsCurrentView
-      ? visitWorkspaceSession(currentWorkspace, sessionName)
-      : {
-          ...currentWorkspace,
-          openSessions: currentWorkspace.openSessions.includes(sessionName)
-            ? currentWorkspace.openSessions
-            : [...currentWorkspace.openSessions, sessionName],
-        };
+      ? visitWorkspaceSession(insertedWorkspace, sessionName)
+      : insertedWorkspace;
     workspaceRef.current = nextWorkspace;
-    if (
-      pendingWorkspaceSnapshot.current
-      && !pendingWorkspaceSnapshot.current.openSessions.includes(sessionName)
-    ) {
-      pendingWorkspaceSnapshot.current = {
-        ...pendingWorkspaceSnapshot.current,
-        openSessions: [...pendingWorkspaceSnapshot.current.openSessions, sessionName],
-      };
+    if (pendingWorkspaceSnapshot.current) {
+      pendingWorkspaceSnapshot.current = appendWorkspaceSession(
+        pendingWorkspaceSnapshot.current,
+        sessionName,
+        placement?.groupId,
+      );
     }
     setWorkspace(nextWorkspace);
     const nextSearch = searchWithWorkspaceState(
@@ -4973,6 +5016,7 @@ function AppRoutes() {
         onOpenDashboard={returnToDashboard}
         dashboardWindowHref={dashboardWindowHref}
         onNewSession={openNewSession}
+        onNewSessionInGroup={openNewSessionView}
         onAddSession={addSessionToWorkspace}
         onQuickNewSession={createQuickSession}
         onToggleCallbackSession={callbackSession
@@ -5315,12 +5359,20 @@ function AppRoutes() {
   }
 
   if (newSessionRoute) {
+    const groupTarget = newSessionGroupTarget(window.history.state);
+    const groupName = groupTarget === undefined
+      ? undefined
+      : (groupTarget.workspaceId === locationWorkspaceId
+        ? workspace.groups.find((group) => group.id === groupTarget.groupId)?.name
+        : undefined) ?? null;
     return withWorkspaceSyncNotice(
       <RoutedNewSessionScreen
         onCreated={completeNewSession}
         onCancel={closeNewSessionView}
         onActiveChange={setNewSessionViewActive}
         workspaceLoading={workspaceBindingPending}
+        groupTarget={groupTarget}
+        groupName={groupName}
         desktopTabOrientation={desktopTabOrientation}
         sessionNavigation={desktopWindow
           ? undefined

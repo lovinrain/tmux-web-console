@@ -91,6 +91,7 @@ export interface NewSessionScreenProps {
   onCancel: () => void;
   sessionNavigation?: ReactNode;
   workspaceLoading?: boolean;
+  groupName?: string | null;
   desktopTabOrientation?: WorkspaceTabOrientation;
 }
 
@@ -99,6 +100,7 @@ export function NewSessionScreen({
   onCancel,
   sessionNavigation,
   workspaceLoading = false,
+  groupName,
   desktopTabOrientation = "horizontal",
 }: NewSessionScreenProps) {
   const { theme } = useTheme();
@@ -119,6 +121,7 @@ export function NewSessionScreen({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const nameError = sessionNameError(draftName);
   const directoryError = workspacePathError(draftDirectory);
+  const groupUnavailable = groupName === null;
   const suggestions = useMemo(
     () => rankWorkspaceSuggestions(workspaceMemory, knownSessions),
     [knownSessions, workspaceMemory],
@@ -189,7 +192,7 @@ export function NewSessionScreen({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (creatingRef.current || workspaceLoading || nameError || directoryError) return;
+    if (creatingRef.current || workspaceLoading || groupUnavailable || nameError || directoryError) return;
 
     creatingRef.current = true;
     setCreating(true);
@@ -286,10 +289,14 @@ export function NewSessionScreen({
               <h1 id="new-session-heading" ref={headingRef} tabIndex={-1}>
                 Start a new session.
               </h1>
-              <p>
-                Muxdeck will start a detached shell on this tmux server, then open it
-                as the active tab in this browser workspace.
-              </p>
+              {groupName ? (
+                <p>Muxdeck will open the new shell in the <strong>{groupName}</strong> tab group.</p>
+              ) : !groupUnavailable && (
+                <p>
+                  Muxdeck will start a detached shell on this tmux server, then open it
+                  as the active tab in this browser workspace.
+                </p>
+              )}
             </div>
           </header>
 
@@ -511,6 +518,9 @@ export function NewSessionScreen({
               </p>
             )}
             {error && <p className="new-session-error" role="alert">{error}</p>}
+            {groupUnavailable && !workspaceLoading && (
+              <p className="new-session-error" role="alert">The selected tab group is no longer available.</p>
+            )}
             {workspaceLoading && (
               <p className="new-session-waiting" role="status">
                 Opening the saved workspace. Create becomes available when its tabs are ready.
@@ -532,6 +542,7 @@ export function NewSessionScreen({
                 disabled={
                   creating
                   || workspaceLoading
+                  || groupUnavailable
                   || Boolean(nameError)
                   || Boolean(directoryError)
                 }

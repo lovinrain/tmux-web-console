@@ -212,6 +212,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
     onOpenDashboard,
     dashboardWindowHref,
     onNewSession,
+    onNewSessionInGroup,
     onAddSession,
     onQuickNewSession,
     onToggleCallbackSession,
@@ -388,6 +389,13 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
   );
   const showRenameWorkspaceButton = canRenameWorkspace && !compactViewport;
   const newSessionDisabled = newSessionActive || workspacePersistenceState === "loading";
+  const groupSessionDisabledReason = newSessionActive
+    ? "New session is already open"
+    : workspacePersistenceState === "loading" || workspacePersistenceState === "error"
+      ? "Wait for the workspace to finish syncing"
+      : openSessions.length >= MAX_WORKSPACE_TABS
+        ? `Workspace already has the maximum ${MAX_WORKSPACE_TABS} sessions`
+        : undefined;
   const quickNewSessionDisabled = quickNewSessionBusy
     || workspacePersistenceState === "loading";
   const windowMoveDisabledReason = moveToNewWindowDisabledReason(
@@ -2371,6 +2379,18 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
                           </button>
                         </span>
                       )}
+                      {onNewSessionInGroup && (
+                        <button
+                          type="button"
+                          className="workspace-tab-group-new-session"
+                          onClick={() => onNewSessionInGroup(group.id)}
+                          disabled={Boolean(groupSessionDisabledReason)}
+                          aria-label={`Add a session to ${group.name}`}
+                          title={groupSessionDisabledReason ?? `Add a session to ${group.name}`}
+                        >
+                          <PlusIcon />
+                        </button>
+                      )}
                       {onSaveTabGroup && onDeleteTabGroup && (
                         <button
                           type="button"
@@ -2829,6 +2849,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
       {recentsOpen && !terminateTarget && !preArchiveTarget && !groupDialog && !previewFold && (
         <WorkspaceRecentsDialog
           {...props}
+          groupSessionDisabledReason={groupSessionDisabledReason}
           sessionsByName={sessionsByName}
           query={recentsQuery}
           initialScrollTop={recentsScrollTopRef.current}
