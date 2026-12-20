@@ -323,12 +323,10 @@ test("unchecked ready names preserve selection and contrast in every palette, su
         };
         const title = element.querySelector(".workspace-tab-title")!;
         const control = element.querySelector('[role="tab"]')!;
-        const dot = element.querySelector(".workspace-state-dot")!;
         const appearance = () => {
           const rowStyle = getComputedStyle(element);
           const titleStyle = getComputedStyle(title);
           const markerStyle = getComputedStyle(element, "::after");
-          const dotStyle = getComputedStyle(dot);
           const titleBackground = titleStyle.backgroundColor === "rgba(0, 0, 0, 0)"
             ? rowStyle.backgroundColor : titleStyle.backgroundColor;
           return {
@@ -336,14 +334,12 @@ test("unchecked ready names preserve selection and contrast in every palette, su
             height: rowStyle.height,
             border: rowStyle.borderTopColor,
             marker: markerStyle.borderInlineStartColor,
-            markerWidth: markerStyle.borderInlineStartWidth,
+            markerWidth: markerStyle.borderWidth,
+            markerStyle: markerStyle.borderStyle,
+            markerInset: markerStyle.inset,
+            markerRadius: markerStyle.borderRadius,
             markerContrast: ratio(markerStyle.borderInlineStartColor, rowStyle.backgroundColor),
-            ringStyle: dotStyle.outlineStyle,
-            ringWidth: dotStyle.outlineWidth,
-            ringOffset: dotStyle.outlineOffset,
-            ringContrast: ratio(dotStyle.outlineColor, rowStyle.backgroundColor),
             text: titleStyle.color,
-            titleSize: titleStyle.fontSize,
             textContrast: ratio(titleStyle.color, titleBackground),
             weight: Number(titleStyle.fontWeight),
             controlText: getComputedStyle(control).color,
@@ -378,19 +374,16 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     expect(presentations.map(({ active }) => active), palette.name).toEqual([true, false]);
     const [current, inactive] = presentations;
     expect(current.background, palette.name).not.toBe(inactive.background);
-    expect(current.height, palette.name).toBe("84px");
-    expect(inactive.height, palette.name).toBe("42px");
-    expect(current.titleSize, palette.name).toBe("16px");
+    expect(current.height, palette.name).toBe("42px");
+    expect(current.height, palette.name).toBe(inactive.height);
     expect(current.normalWeight, palette.name).toBeGreaterThan(inactive.normalWeight);
     expect(current.normalTextContrast, palette.name).toBeGreaterThanOrEqual(4.5);
-    expect(current.markerWidth, palette.name).toBe("4px");
+    expect(current.markerWidth, palette.name).toBe("3px");
+    expect(current.markerStyle, palette.name).toBe("solid");
+    expect(current.markerInset, palette.name).toBe("0px");
+    expect(current.markerRadius, palette.name).toBe("999px");
     expect(current.markerContrast, palette.name).toBeGreaterThanOrEqual(5);
-    expect(current.ringStyle, palette.name).toBe("solid");
-    expect(current.ringWidth, palette.name).toBe("3px");
-    expect(current.ringOffset, palette.name).toBe("5px");
-    expect(current.ringContrast, palette.name).toBeGreaterThanOrEqual(5);
     expect(inactive.markerWidth, palette.name).toBe("0px");
-    expect(inactive.ringStyle, palette.name).toBe("none");
     if (palette.id === "muxdeck") {
       await page.screenshot({ path: testInfo.outputPath("ready-unchecked-muxdeck.png"), animations: "disabled" });
     }
@@ -418,34 +411,21 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     await page.screenshot({ path: testInfo.outputPath(`rename-unread-row-${key.toLowerCase()}.png`), animations: "disabled" });
   }
   await expect(tab.locator(".workspace-tab-title")).toBeHidden();
-  const compactDot = tab.locator(".workspace-state-dot");
-  await expect(compactDot).toHaveCSS("outline-width", "3px");
-  await expect(compactDot).toHaveCSS("outline-offset", "3px");
-  const compactRing = await compactDot.evaluate((dot) => {
-    const style = getComputedStyle(dot);
-    const outset = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
-    const { left, right, bottom } = dot.getBoundingClientRect();
-    const row = dot.closest(".workspace-tab")!;
-    const index = row.querySelector<HTMLElement>(".workspace-tab-compact-index")!;
+  await expect(tab).toHaveCSS("height", "40px");
+  await expect(otherTab).toHaveCSS("height", "40px");
+  await expect(tab).toHaveCSS("border-radius", "999px");
+  const compactIndexFits = await tab.locator(".workspace-tab-compact-index").evaluate((index) => {
     const originalIndex = index.dataset.index!;
     index.dataset.index = "123";
-    const indexFits = index.scrollWidth <= index.clientWidth;
+    const row = index.closest(".workspace-tab")!;
+    const markerWidth = parseFloat(getComputedStyle(row, "::after").borderBottomWidth);
+    const rowBottom = row.getBoundingClientRect().bottom - row.clientTop;
+    const indexFits = index.scrollWidth <= index.clientWidth
+      && index.getBoundingClientRect().bottom <= rowBottom - markerWidth;
     index.dataset.index = originalIndex;
-    return {
-      left: left - outset,
-      right: right + outset,
-      bottom: bottom + outset,
-      barRight: row.getBoundingClientRect().left + row.clientLeft + 4,
-      indexTop: index.getBoundingClientRect().top,
-      iconLeft: row.querySelector(".session-agent-icon")!.getBoundingClientRect().left,
-      indexFits,
-    };
+    return indexFits;
   });
-  expect(compactRing.left).toBeGreaterThanOrEqual(compactRing.barRight);
-  expect(compactRing.right).toBeLessThanOrEqual(compactRing.iconLeft);
-  expect(compactRing.bottom).toBeLessThanOrEqual(compactRing.indexTop);
-  expect(compactRing.indexFits).toBe(true);
-  await expect.poll(() => tab.evaluate((element) => getComputedStyle(element, "::after").borderInlineStartWidth)).toBe("4px");
+  expect(compactIndexFits).toBe(true);
   await resize.press("End");
 
   await page.getByRole("button", { name: "Vertical session tabs", exact: true }).click();
@@ -493,8 +473,8 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     await peer.close();
   }
   await otherTab.getByRole("tab").click();
-  await expect(otherTab.locator(".workspace-state-dot")).toHaveCSS("outline-width", "3px");
-  await expect(tab.locator(".workspace-state-dot")).toHaveCSS("outline-style", "none");
+  await expect(otherTab).toHaveCSS("border-radius", "999px");
+  await expect(tab).toHaveCSS("border-radius", "3px");
 });
 
 test("live console applies presets without reconnecting, input, or tmux resizing", async ({ page }, testInfo) => {

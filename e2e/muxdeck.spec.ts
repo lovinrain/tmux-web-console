@@ -3787,10 +3787,10 @@ test("desktop tabs switch to a persistent vertical rail without reconnecting", a
 
     const currentRow = navigation.locator(`[data-workspace-session-name="${sessionName}"]`);
     const otherRow = navigation.locator(`[data-workspace-session-name="${railSession}"]`);
-    await expect(currentRow).toHaveCSS("height", "128px");
+    await expect(currentRow).toHaveCSS("height", "64px");
     await expect(otherRow).toHaveCSS("height", "64px");
-    await expect(currentRow.getByRole("tab")).toHaveCSS("height", "98px");
-    await expect(currentRow.locator(".workspace-tab-close")).toHaveCSS("height", "28px");
+    await expect(currentRow).toHaveCSS("border-radius", "999px");
+    await expect(currentRow.locator(".workspace-tab-close")).toBeVisible();
 
     const verticalNavigationBox = await navigation.boundingBox();
     const terminalViewBox = await page.locator(".terminal-view").boundingBox();
@@ -3870,8 +3870,6 @@ test("desktop tabs switch to a persistent vertical rail without reconnecting", a
 
     const firstCompactTab = page.locator(".workspace-tab").first();
     await expect(firstCompactTab.getByRole("tab")).toBeVisible();
-    await expect(currentRow).toHaveCSS("height", "80px");
-    await expect(otherRow).toHaveCSS("height", "40px");
     await expect(firstCompactTab.locator(".workspace-tab-title")).toBeHidden();
     await expect(firstCompactTab.locator(".workspace-tab-compact-index"))
       .toHaveAttribute("data-index", "1");
@@ -4067,16 +4065,8 @@ test("vertical tabs scroll their rail without displacing the console toolbar", a
       (button as HTMLButtonElement).click();
     });
     await expect(lastTab).toHaveClass(/active/);
-    await expect(lastTab).toHaveCSS("height", "128px");
-    await expect(page.locator(`[data-workspace-session-name="${sessionName}"]`))
-      .toHaveCSS("height", "64px");
     await expect.poll(() => tabViewport.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(0);
-    await expect.poll(() => lastTab.evaluate((row) => {
-      const viewport = row.closest(".workspace-tab-viewport")!.getBoundingClientRect();
-      const bounds = row.getBoundingClientRect();
-      return bounds.top >= viewport.top && bounds.bottom <= viewport.bottom;
-    })).toBe(true);
     await expect(shell).toHaveJSProperty("scrollTop", 0);
     expect((await toolbar.boundingBox())?.y).toBe(0);
   } finally {

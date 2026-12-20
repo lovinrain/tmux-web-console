@@ -1479,7 +1479,7 @@ describe("SessionWorkspaceNavigation", () => {
     )).toBeInTheDocument();
   });
 
-  it("centers the full active vertical row by scrolling only the tab viewport", () => {
+  it("centers the active vertical tab by scrolling only the tab viewport", () => {
     const props = navigationProps({
       activeSession: "alpha",
       openSessions: ["alpha", "beta", "zulu"],
@@ -1497,8 +1497,7 @@ describe("SessionWorkspaceNavigation", () => {
     });
     viewport.scrollTop = 100;
     mockElementBounds(viewport, { top: 100, height: 300 });
-    mockElementBounds(beta, { top: 500, height: 98 });
-    mockElementBounds(beta.closest<HTMLElement>(".workspace-tab")!, { top: 500, height: 128 });
+    mockElementBounds(beta, { top: 500, height: 42 });
 
     view.rerender(
       <SessionWorkspaceNavigation
@@ -1508,7 +1507,7 @@ describe("SessionWorkspaceNavigation", () => {
       />,
     );
 
-    expect(viewport.scrollTop).toBe(414);
+    expect(viewport.scrollTop).toBe(371);
     expect(betaScrollIntoView).not.toHaveBeenCalled();
   });
 
@@ -1520,7 +1519,7 @@ describe("SessionWorkspaceNavigation", () => {
     const alpha = screen.getByRole("tab", { name: "Alpha control, Needs input" });
     viewport.scrollTop = 850;
     mockElementBounds(viewport, { top: 100, height: 300 });
-    mockElementBounds(alpha.closest<HTMLElement>(".workspace-tab")!, { top: -700, height: 84 });
+    mockElementBounds(alpha, { top: -700, height: 42 });
 
     fireEvent.click(screen.getByRole("button", { name: "Close ended-18 quick tab" }));
     const remaining = tabs.filter((name) => name !== "ended-18");
@@ -1548,8 +1547,8 @@ describe("SessionWorkspaceNavigation", () => {
     const alpha = screen.getByRole("tab", { name: "Alpha control, Needs input" });
     viewport.scrollTop = 850;
     mockElementBounds(viewport, { top: 100, height: 300 });
-    mockElementBounds(beta.closest<HTMLElement>(".workspace-tab")!, { top: -500, height: 84 });
-    mockElementBounds(alpha.closest<HTMLElement>(".workspace-tab")!, { top: -600, height: 84 });
+    mockElementBounds(beta, { top: -500, height: 42 });
+    mockElementBounds(alpha, { top: -600, height: 42 });
 
     // Forgetting can update the list before the route chooses a surviving tab.
     const remaining = ["alpha", "beta", "zulu"];
@@ -1564,7 +1563,7 @@ describe("SessionWorkspaceNavigation", () => {
     view.rerender(
       <SessionWorkspaceNavigation {...props} openSessions={remaining} activeSession="alpha" />,
     );
-    expect(viewport.scrollTop).toBe(42);
+    expect(viewport.scrollTop).toBe(21);
   });
 
   it("hides direct actions for every top or side tab while Overview keeps them", () => {
