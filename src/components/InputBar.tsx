@@ -39,7 +39,7 @@ import {
   transferHasFiles,
   type SessionAttachmentUploader,
 } from "../attachments";
-import { CTRL_END_SEQUENCE, type TerminalSubmissionTerminator } from "../terminalInput";
+import { CTRL_END_SEQUENCE, END_SEQUENCE, type TerminalSubmissionTerminator } from "../terminalInput";
 import { ScrollControlIcon } from "./ScrollControlIcon";
 import { ScrollButton } from "./ScrollButton";
 import {
@@ -129,7 +129,6 @@ const PAGE_DOWN_SEQUENCE = "\x1b[6~";
 // tmux is attached as xterm-256color, so send the keys an xterm keyboard sends
 // and let tmux re-encode them for whatever the pane is running.
 const HOME_SEQUENCE = "\x1b[H";
-const END_SEQUENCE = "\x1b[F";
 const CLEAR_TERMINAL_INPUT_SEQUENCE = "\x01\x0b";
 
 const ESSENTIAL_KEYS: TerminalKey[] = [

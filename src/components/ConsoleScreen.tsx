@@ -67,7 +67,7 @@ import {
 } from "../headerOverflow";
 import { paneKind } from "../sessionDashboardModel";
 import { sessionReadyIdentity } from "../sessionReadyAttention";
-import { CTRL_END_SEQUENCE } from "../terminalInput";
+import { CTRL_END_SEQUENCE, END_SEQUENCE } from "../terminalInput";
 import { resolveTerminalFileLinkPath } from "../terminalFileLinks";
 import {
   SHORTCUT_ACTION_EVENT,
@@ -1041,6 +1041,7 @@ export function ConsoleScreen({
     || (session ? activePane(session) : undefined);
   const classification = classifyPane(pane, session);
   const scrollAgentKind = paneKind(pane, session);
+  const openCodeFullScreen = scrollAgentKind === "opencode" && pane?.alternate_on === true;
   const preferredScrollMode = preferredAgentScrollMode(scrollAgentKind, pane?.alternate_on);
   const nativeScrollProfile = applicationScrollProfile(scrollAgentKind);
   const preferredLineScrollMode = preferredScrollMode;
@@ -1841,12 +1842,13 @@ export function ConsoleScreen({
       forgetTmuxScrollTarget();
       const active = activeScrollTargetRef.current;
       if (
-        active.scrollTargetKey === scrollTargetKey
+        !openCodeFullScreen
+        && active.scrollTargetKey === scrollTargetKey
         && active.connection === "live"
         && active.applicationReturnMode === "application"
       ) terminalRef.current?.send(CTRL_END_SEQUENCE);
     }
-  }, [forgetTmuxScrollTarget, rememberTmuxScrollTarget, scrollTargetKey, updatePendingTmuxScroll]);
+  }, [forgetTmuxScrollTarget, openCodeFullScreen, rememberTmuxScrollTarget, scrollTargetKey, updatePendingTmuxScroll]);
   const returnToLiveTerminal = useCallback(() => {
     if (heldView.snapshot) {
       heldView.release();
@@ -1854,10 +1856,12 @@ export function ConsoleScreen({
     }
     tmuxScrollResetVersionRef.current = ++scrollActionVersionRef.current;
     setApplicationScrollMessage(null);
-    if (returnScrollMode === "application") {
-      terminalRef.current?.send(CTRL_END_SEQUENCE);
-    } else {
+    if (returnScrollMode === "tmux" || openCodeFullScreen) {
       terminalRef.current?.navigateHistory("exit");
+    }
+    // The terminal socket handles the copy-mode exit before OpenCode's End key.
+    if (openCodeFullScreen || returnScrollMode === "application") {
+      terminalRef.current?.send(openCodeFullScreen ? END_SEQUENCE : CTRL_END_SEQUENCE);
     }
     terminalRef.current?.jumpToLive();
     if (heldView.snapshot) {
@@ -1865,7 +1869,7 @@ export function ConsoleScreen({
         if (activeScrollTargetRef.current.scrollTargetKey === scrollTargetKey) terminalRef.current?.focus();
       });
     } else terminalRef.current?.focus();
-  }, [heldView.snapshot, heldView.release, onSessionRead, returnScrollMode, scrollTargetKey, sessionName]);
+  }, [heldView.snapshot, heldView.release, onSessionRead, openCodeFullScreen, returnScrollMode, scrollTargetKey, sessionName]);
   const trackScrollUsed = useCallback((mode: AgentScrollMode) => {
     scrollActionVersionRef.current += 1;
     setApplicationScrollMessage(null);

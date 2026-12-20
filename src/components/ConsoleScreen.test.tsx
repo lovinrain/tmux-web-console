@@ -1668,6 +1668,23 @@ describe("ConsoleScreen session identity", () => {
     expect(liveTerminalHandle.focus).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("returns OpenCode to live with alternate screen %s", (alternateOn) => {
+    const openCodeSession = {
+      ...session(),
+      panes: [{ ...pane(), command: "opencode", title: "OpenCode", alternate_on: alternateOn }],
+    };
+    renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={openCodeSession} onBack={vi.fn()} />);
+    act(() => liveTerminalState.onStateChange?.("live"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Focus live terminal input" }));
+    act(() => liveTerminalState.onHistoryNavigation?.("exit", "rejected"));
+
+    expect(liveTerminalHandle.navigateHistory.mock.calls).toEqual([["exit"]]);
+    expect(liveTerminalHandle.send.mock.calls).toEqual(alternateOn ? [["\x1b[F"]] : []);
+    expect(liveTerminalHandle.jumpToLive).toHaveBeenCalledOnce();
+    expect(liveTerminalHandle.focus).toHaveBeenCalledOnce();
+  });
+
   it("keeps Claude page controls recommended after alternate clicks and preserves desktop terminal shortcuts", async () => {
     const claudeSession = {
       ...session(),
