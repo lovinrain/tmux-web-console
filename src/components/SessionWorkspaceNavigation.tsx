@@ -1312,7 +1312,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
         const viewport = activeTab.closest<HTMLElement>(".workspace-tab-viewport");
         if (viewport) {
           const viewportBounds = viewport.getBoundingClientRect();
-          const tabBounds = activeTab.getBoundingClientRect();
+          const tabBounds = (activeTab.closest(".workspace-tab") ?? activeTab).getBoundingClientRect();
           const viewportCenter = viewportBounds.top + viewportBounds.height / 2;
           const tabCenter = tabBounds.top + tabBounds.height / 2;
           viewport.scrollTop += tabCenter - viewportCenter;

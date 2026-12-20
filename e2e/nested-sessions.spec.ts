@@ -641,9 +641,13 @@ test("folded groups hide the active tree and move together across synchronized s
   await expect(family).toHaveAttribute("data-active-group", "true");
   await expect(second.getByRole("tab")).toHaveCount(0);
   const header = family.getByRole("button", { name: "Expand Family tab group", exact: true });
-  const groupMark = () => family.locator(".workspace-tab-group-chip").evaluate(
+  const familyChip = family.locator(".workspace-tab-group-chip");
+  const groupMark = () => familyChip.evaluate(
     (element) => getComputedStyle(element, "::after").borderInlineStartWidth,
   );
+  await expect(familyChip).toHaveCSS("height", "68px");
+  await expect(second.locator('[data-workspace-tab-group-id="family"] .workspace-tab-group-chip'))
+    .toHaveCSS("height", "34px");
   await expect.poll(groupMark).toBe("4px");
   await expect(header.locator(".workspace-tab-group-color")).toHaveCSS("outline-width", "3px");
   await expect(second.locator('[data-workspace-tab-group-id="family"] .workspace-tab-group-color'))
@@ -681,6 +685,7 @@ test("folded groups hide the active tree and move together across synchronized s
   await expect(tabRow(page, child)).toHaveAttribute("data-session-parent", sourceName);
   await expect(tabRow(page, leaf)).toHaveAttribute("data-session-parent", child);
   await expect(tabRow(page, child).getByRole("tab")).toHaveAttribute("aria-selected", "true");
+  await expect(familyChip).toHaveCSS("height", "34px");
   await expect.poll(groupMark).toBe("0px");
   await expect(tabRow(page, child).locator(".workspace-state-dot")).toHaveCSS("outline-width", "3px");
   expect(tabs.map(sessionIdentity)).toEqual(identities);

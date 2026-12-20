@@ -333,6 +333,7 @@ test("unchecked ready names preserve selection and contrast in every palette, su
             ? rowStyle.backgroundColor : titleStyle.backgroundColor;
           return {
             background: rowStyle.backgroundColor,
+            height: rowStyle.height,
             border: rowStyle.borderTopColor,
             marker: markerStyle.borderInlineStartColor,
             markerWidth: markerStyle.borderInlineStartWidth,
@@ -342,6 +343,7 @@ test("unchecked ready names preserve selection and contrast in every palette, su
             ringOffset: dotStyle.outlineOffset,
             ringContrast: ratio(dotStyle.outlineColor, rowStyle.backgroundColor),
             text: titleStyle.color,
+            titleSize: titleStyle.fontSize,
             textContrast: ratio(titleStyle.color, titleBackground),
             weight: Number(titleStyle.fontWeight),
             controlText: getComputedStyle(control).color,
@@ -376,6 +378,9 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     expect(presentations.map(({ active }) => active), palette.name).toEqual([true, false]);
     const [current, inactive] = presentations;
     expect(current.background, palette.name).not.toBe(inactive.background);
+    expect(current.height, palette.name).toBe("84px");
+    expect(inactive.height, palette.name).toBe("42px");
+    expect(current.titleSize, palette.name).toBe("16px");
     expect(current.normalWeight, palette.name).toBeGreaterThan(inactive.normalWeight);
     expect(current.normalTextContrast, palette.name).toBeGreaterThanOrEqual(4.5);
     expect(current.markerWidth, palette.name).toBe("4px");
