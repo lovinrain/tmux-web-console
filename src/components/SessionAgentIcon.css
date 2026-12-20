@@ -36,6 +36,14 @@
     margin-left: 0;
   }
 
+  .workspace-navigation-vertical .workspace-tab.active .session-agent-icon.agent-badge {
+    width: 14px;
+    height: 14px;
+    min-height: 14px;
+    flex-basis: 14px;
+    padding: 1px;
+  }
+
   [data-desktop-tabs="vertical"] .workspace-navigation-vertical[data-orientation="vertical"]
     .workspace-tab > button[role="tab"] {
     gap: 2px;

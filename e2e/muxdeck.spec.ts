@@ -3791,6 +3791,8 @@ test("desktop tabs switch to a persistent vertical rail without reconnecting", a
     await expect(otherRow).toHaveCSS("height", "64px");
     await expect(currentRow).toHaveCSS("border-radius", "999px");
     await expect(currentRow.locator(".workspace-tab-close")).toBeVisible();
+    await expect(currentRow.locator(".workspace-state-dot")).toHaveCSS("outline-width", "5px");
+    await expect(currentRow.locator(".workspace-state-dot")).toHaveCSS("outline-offset", "5px");
 
     const verticalNavigationBox = await navigation.boundingBox();
     const terminalViewBox = await page.locator(".terminal-view").boundingBox();

@@ -445,6 +445,36 @@ html[data-theme][data-palette] .workspace-navigation-vertical :is(
   font-weight: 750;
 }
 
+.workspace-navigation-vertical .workspace-tab[data-workspace-session-name] > [role="tab"] > .workspace-state-dot {
+  --workspace-dot-ring-width: 5px;
+  --workspace-dot-ring-offset: 6px;
+  margin-inline: 8px 4px;
+}
+
+.workspace-navigation-vertical .workspace-tab.active[data-workspace-session-name] > [role="tab"] > .workspace-state-dot {
+  outline: var(--workspace-dot-ring-width) solid var(--preset-text);
+  outline-offset: var(--workspace-dot-ring-offset);
+}
+
+@container workspace-tab-rail (max-width: 371px) {
+  .workspace-navigation-vertical[data-tab-actions-visible="true"]:not([data-compact="true"])
+    .workspace-tab[data-workspace-session-name] > [role="tab"] > .workspace-state-dot {
+    --workspace-dot-ring-offset: 5px;
+  }
+}
+
+@container workspace-tab-rail (max-width: 103px) {
+  .workspace-navigation-vertical .workspace-tab[data-workspace-session-name] > [role="tab"] > .workspace-state-dot {
+    --workspace-dot-ring-width: 4px;
+    --workspace-dot-ring-offset: 3px;
+    margin-inline: 0;
+  }
+
+  .workspace-navigation-vertical .workspace-tab.active[data-workspace-session-name] > [role="tab"] > .workspace-state-dot {
+    margin-inline: 9px 6px;
+  }
+}
+
 html[data-palette]:not([data-palette="muxdeck"]):not([data-palette="paper"]) .saved-workspaces-empty-mark {
   color: var(--preset-accent);
   background: color-mix(in srgb, var(--preset-accent) 10%, var(--preset-raised));

@@ -13663,6 +13663,11 @@ button[data-hold-scroll="true"] {
     }
 
     .workspace-navigation-vertical[data-orientation="vertical"]
+      .workspace-tab.active[data-workspace-session-name] > [role="tab"] {
+      padding-block-end: 9px;
+    }
+
+    .workspace-navigation-vertical[data-orientation="vertical"]
       .workspace-tab-compact-index {
       display: inline;
       min-width: 1ch;
@@ -13685,7 +13690,7 @@ button[data-hold-scroll="true"] {
 
     .workspace-navigation-vertical[data-orientation="vertical"]
       .workspace-tab.active[data-workspace-session-name] .workspace-tab-compact-index {
-      inset-block-end: 5px;
+      inset-block-end: 4px;
     }
 
     .workspace-navigation-vertical[data-orientation="vertical"]

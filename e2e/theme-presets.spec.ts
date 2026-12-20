@@ -323,10 +323,14 @@ test("unchecked ready names preserve selection and contrast in every palette, su
         };
         const title = element.querySelector(".workspace-tab-title")!;
         const control = element.querySelector('[role="tab"]')!;
+        const dot = element.querySelector(".workspace-state-dot")!;
         const appearance = () => {
           const rowStyle = getComputedStyle(element);
           const titleStyle = getComputedStyle(title);
           const markerStyle = getComputedStyle(element, "::after");
+          const dotStyle = getComputedStyle(dot);
+          const dotRingOutset = parseFloat(dotStyle.outlineWidth) + parseFloat(dotStyle.outlineOffset);
+          const dotBounds = dot.getBoundingClientRect();
           const titleBackground = titleStyle.backgroundColor === "rgba(0, 0, 0, 0)"
             ? rowStyle.backgroundColor : titleStyle.backgroundColor;
           return {
@@ -339,6 +343,11 @@ test("unchecked ready names preserve selection and contrast in every palette, su
             markerInset: markerStyle.inset,
             markerRadius: markerStyle.borderRadius,
             markerContrast: ratio(markerStyle.borderInlineStartColor, rowStyle.backgroundColor),
+            dotRingStyle: dotStyle.outlineStyle,
+            dotRingWidth: dotStyle.outlineWidth,
+            dotRingDiameter: dotBounds.width + 2 * dotRingOutset,
+            dotRingContrast: ratio(dotStyle.outlineColor, rowStyle.backgroundColor),
+            dotRingClearsTitle: dotBounds.right + dotRingOutset <= title.getBoundingClientRect().left,
             text: titleStyle.color,
             textContrast: ratio(titleStyle.color, titleBackground),
             weight: Number(titleStyle.fontWeight),
@@ -383,7 +392,13 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     expect(current.markerInset, palette.name).toBe("0px");
     expect(current.markerRadius, palette.name).toBe("999px");
     expect(current.markerContrast, palette.name).toBeGreaterThanOrEqual(5);
+    expect(current.dotRingStyle, palette.name).toBe("solid");
+    expect(current.dotRingWidth, palette.name).toBe("5px");
+    expect(current.dotRingDiameter, palette.name).toBe(29);
+    expect(current.dotRingContrast, palette.name).toBeGreaterThanOrEqual(5);
+    expect(current.dotRingClearsTitle, palette.name).toBe(true);
     expect(inactive.markerWidth, palette.name).toBe("0px");
+    expect(inactive.dotRingStyle, palette.name).toBe("none");
     if (palette.id === "muxdeck") {
       await page.screenshot({ path: testInfo.outputPath("ready-unchecked-muxdeck.png"), animations: "disabled" });
     }
@@ -414,18 +429,36 @@ test("unchecked ready names preserve selection and contrast in every palette, su
   await expect(tab).toHaveCSS("height", "40px");
   await expect(otherTab).toHaveCSS("height", "40px");
   await expect(tab).toHaveCSS("border-radius", "999px");
-  const compactIndexFits = await tab.locator(".workspace-tab-compact-index").evaluate((index) => {
+  const compactLayout = await tab.locator(".workspace-tab-compact-index").evaluate((index) => {
     const originalIndex = index.dataset.index!;
     index.dataset.index = "123";
     const row = index.closest(".workspace-tab")!;
     const markerWidth = parseFloat(getComputedStyle(row, "::after").borderBottomWidth);
-    const rowBottom = row.getBoundingClientRect().bottom - row.clientTop;
+    const rowBounds = row.getBoundingClientRect();
+    const indexBounds = index.getBoundingClientRect();
     const indexFits = index.scrollWidth <= index.clientWidth
-      && index.getBoundingClientRect().bottom <= rowBottom - markerWidth;
+      && indexBounds.bottom <= rowBounds.bottom - row.clientTop - markerWidth;
     index.dataset.index = originalIndex;
-    return indexFits;
+    const dot = row.querySelector(".workspace-state-dot")!;
+    const icon = row.querySelector(".session-agent-icon")!;
+    const dotStyle = getComputedStyle(dot);
+    const ringOutset = parseFloat(dotStyle.outlineWidth) + parseFloat(dotStyle.outlineOffset);
+    const dotBounds = dot.getBoundingClientRect();
+    return {
+      indexFits,
+      ringWidth: dotStyle.outlineWidth,
+      ringDiameter: dotBounds.width + 2 * ringOutset,
+      ringFits: dotBounds.top - ringOutset >= rowBounds.top + row.clientTop + markerWidth
+        && dotBounds.bottom + ringOutset <= indexBounds.top
+        && dotBounds.right + ringOutset <= icon.getBoundingClientRect().left,
+    };
   });
-  expect(compactIndexFits).toBe(true);
+  expect(compactLayout).toEqual({
+    indexFits: true,
+    ringWidth: "4px",
+    ringDiameter: 21,
+    ringFits: true,
+  });
   await resize.press("End");
 
   await page.getByRole("button", { name: "Vertical session tabs", exact: true }).click();
