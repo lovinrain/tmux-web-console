@@ -139,12 +139,12 @@ describe("SessionRenameDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Title store unavailable");
-    expect(title).toHaveFocus();
+    await waitFor(() => expect(title).toHaveFocus());
     expect(onRename).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Muxdeck title saved. That name is occupied");
-    expect(name).toHaveFocus();
+    await waitFor(() => expect(name).toHaveFocus());
     expect(onSaveTitle.mock.calls).toEqual([["New title"], ["New title"]]);
     expect(onRename).toHaveBeenCalledExactlyOnceWith("after");
 

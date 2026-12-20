@@ -2967,7 +2967,7 @@ describe("SessionFilesPanel", () => {
       "Path, selected for copying",
     );
     expect(field).toHaveValue("main.py");
-    expect(field).toHaveFocus();
+    await waitFor(() => expect(field).toHaveFocus());
     expect(within(panel).getByLabelText("File or directory path"))
       .toHaveValue("main.py");
     expect(within(panel).getByText("Relative path is ready in the PATH bar"))
