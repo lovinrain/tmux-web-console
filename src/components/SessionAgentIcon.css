@@ -39,7 +39,7 @@
   [data-desktop-tabs="vertical"] .workspace-navigation-vertical[data-orientation="vertical"]
     .workspace-tab > button[role="tab"] {
     gap: 2px;
-    padding-inline: 2px;
+    padding-inline: 3px 1px;
   }
 
   .workspace-navigation-vertical .workspace-tab-selection-mark {

@@ -13611,7 +13611,8 @@ button[data-hold-scroll="true"] {
 
     .workspace-navigation-vertical[data-orientation="vertical"]
       .workspace-tab-group-toggle {
-      justify-content: center;
+      justify-content: safe center;
+      gap: 3px;
       padding-inline: 3px;
     }
 
@@ -13649,6 +13650,13 @@ button[data-hold-scroll="true"] {
     }
 
     .workspace-navigation-vertical[data-orientation="vertical"]
+      .workspace-tab[data-workspace-session-name] > [role="tab"] {
+      position: relative;
+      justify-content: safe center;
+      padding-block-end: 12px;
+    }
+
+    .workspace-navigation-vertical[data-orientation="vertical"]
       .workspace-tab-compact-index {
       display: inline;
       min-width: 1ch;
@@ -13660,6 +13668,13 @@ button[data-hold-scroll="true"] {
       line-height: 1;
       text-align: center;
       text-overflow: clip;
+    }
+
+    .workspace-navigation-vertical[data-orientation="vertical"]
+      .workspace-tab[data-workspace-session-name] .workspace-tab-compact-index {
+      position: absolute;
+      inset-inline: 0;
+      inset-block-end: 3px;
     }
 
     .workspace-navigation-vertical[data-orientation="vertical"]

@@ -645,7 +645,7 @@ test("folded groups hide the active tree and move together across synchronized s
     (element) => getComputedStyle(element, "::after").borderInlineStartWidth,
   );
   await expect.poll(groupMark).toBe("4px");
-  await expect(header.locator(".workspace-tab-group-color")).toHaveCSS("outline-width", "2px");
+  await expect(header.locator(".workspace-tab-group-color")).toHaveCSS("outline-width", "3px");
   await expect(second.locator('[data-workspace-tab-group-id="family"] .workspace-tab-group-color'))
     .toHaveCSS("outline-style", "none");
   await header.hover();
@@ -682,6 +682,6 @@ test("folded groups hide the active tree and move together across synchronized s
   await expect(tabRow(page, leaf)).toHaveAttribute("data-session-parent", child);
   await expect(tabRow(page, child).getByRole("tab")).toHaveAttribute("aria-selected", "true");
   await expect.poll(groupMark).toBe("0px");
-  await expect(tabRow(page, child).locator(".workspace-state-dot")).toHaveCSS("outline-width", "2px");
+  await expect(tabRow(page, child).locator(".workspace-state-dot")).toHaveCSS("outline-width", "3px");
   expect(tabs.map(sessionIdentity)).toEqual(identities);
 });

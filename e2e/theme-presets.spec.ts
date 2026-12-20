@@ -339,6 +339,7 @@ test("unchecked ready names preserve selection and contrast in every palette, su
             markerContrast: ratio(markerStyle.borderInlineStartColor, rowStyle.backgroundColor),
             ringStyle: dotStyle.outlineStyle,
             ringWidth: dotStyle.outlineWidth,
+            ringOffset: dotStyle.outlineOffset,
             ringContrast: ratio(dotStyle.outlineColor, rowStyle.backgroundColor),
             text: titleStyle.color,
             textContrast: ratio(titleStyle.color, titleBackground),
@@ -380,7 +381,8 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     expect(current.markerWidth, palette.name).toBe("4px");
     expect(current.markerContrast, palette.name).toBeGreaterThanOrEqual(5);
     expect(current.ringStyle, palette.name).toBe("solid");
-    expect(current.ringWidth, palette.name).toBe("2px");
+    expect(current.ringWidth, palette.name).toBe("3px");
+    expect(current.ringOffset, palette.name).toBe("5px");
     expect(current.ringContrast, palette.name).toBeGreaterThanOrEqual(5);
     expect(inactive.markerWidth, palette.name).toBe("0px");
     expect(inactive.ringStyle, palette.name).toBe("none");
@@ -411,7 +413,33 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     await page.screenshot({ path: testInfo.outputPath(`rename-unread-row-${key.toLowerCase()}.png`), animations: "disabled" });
   }
   await expect(tab.locator(".workspace-tab-title")).toBeHidden();
-  await expect(tab.locator(".workspace-state-dot")).toHaveCSS("outline-width", "2px");
+  const compactDot = tab.locator(".workspace-state-dot");
+  await expect(compactDot).toHaveCSS("outline-width", "3px");
+  await expect(compactDot).toHaveCSS("outline-offset", "3px");
+  const compactRing = await compactDot.evaluate((dot) => {
+    const style = getComputedStyle(dot);
+    const outset = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    const { left, right, bottom } = dot.getBoundingClientRect();
+    const row = dot.closest(".workspace-tab")!;
+    const index = row.querySelector<HTMLElement>(".workspace-tab-compact-index")!;
+    const originalIndex = index.dataset.index!;
+    index.dataset.index = "123";
+    const indexFits = index.scrollWidth <= index.clientWidth;
+    index.dataset.index = originalIndex;
+    return {
+      left: left - outset,
+      right: right + outset,
+      bottom: bottom + outset,
+      barRight: row.getBoundingClientRect().left + row.clientLeft + 4,
+      indexTop: index.getBoundingClientRect().top,
+      iconLeft: row.querySelector(".session-agent-icon")!.getBoundingClientRect().left,
+      indexFits,
+    };
+  });
+  expect(compactRing.left).toBeGreaterThanOrEqual(compactRing.barRight);
+  expect(compactRing.right).toBeLessThanOrEqual(compactRing.iconLeft);
+  expect(compactRing.bottom).toBeLessThanOrEqual(compactRing.indexTop);
+  expect(compactRing.indexFits).toBe(true);
   await expect.poll(() => tab.evaluate((element) => getComputedStyle(element, "::after").borderInlineStartWidth)).toBe("4px");
   await resize.press("End");
 
@@ -460,7 +488,7 @@ test("unchecked ready names preserve selection and contrast in every palette, su
     await peer.close();
   }
   await otherTab.getByRole("tab").click();
-  await expect(otherTab.locator(".workspace-state-dot")).toHaveCSS("outline-width", "2px");
+  await expect(otherTab.locator(".workspace-state-dot")).toHaveCSS("outline-width", "3px");
   await expect(tab.locator(".workspace-state-dot")).toHaveCSS("outline-style", "none");
 });
 

@@ -436,11 +436,29 @@ html[data-theme][data-palette] .workspace-navigation-vertical :is(
 }
 
 .workspace-navigation-vertical :is(
+  .workspace-tab > [role="tab"] > .workspace-state-dot:not(.new-session),
+  .workspace-tab-group-toggle > .workspace-tab-group-color
+) {
+  margin-inline: 5px 3px;
+  --workspace-session-ring-offset: 5px;
+}
+
+.workspace-navigation-vertical :is(
   .workspace-tab.active:not(.workspace-new-session-tab) > [role="tab"] > .workspace-state-dot,
   .workspace-tab-group.collapsed[data-active-group="true"] .workspace-tab-group-color
 ) {
-  outline: 2px solid var(--preset-text);
-  outline-offset: 2px;
+  outline: 3px solid var(--preset-text);
+  outline-offset: var(--workspace-session-ring-offset);
+}
+
+@container workspace-tab-rail (max-width: 103px) {
+  .workspace-navigation-vertical :is(
+    .workspace-tab > [role="tab"] > .workspace-state-dot:not(.new-session),
+    .workspace-tab-group-toggle > .workspace-tab-group-color
+  ) {
+    margin-inline: 7px 4px;
+    --workspace-session-ring-offset: 3px;
+  }
 }
 
 html[data-palette]:not([data-palette="muxdeck"]):not([data-palette="paper"]) .saved-workspaces-empty-mark {
