@@ -5785,6 +5785,7 @@ test("selected tabs create a group and join a collapsed group when dragged onto 
 
 test("workspace tab groups persist in the sidebar and remain manageable on mobile", async ({ page }) => {
   test.setTimeout(60_000);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const firstGroupedSession = `${sessionName}-group-one`;
   const secondGroupedSession = `${sessionName}-group-two`;
   const initialTabs = [sessionName, firstGroupedSession, secondGroupedSession];
@@ -5834,6 +5835,10 @@ test("workspace tab groups persist in the sidebar and remain manageable on mobil
     await expect(groupBlock.locator(".workspace-tab-group-color"))
       .toHaveCSS("background-color", "rgb(242, 166, 90)");
     await expect(groupBlock.getByRole("tab")).toHaveCount(2);
+    const copyReviewName = groupBlock.getByRole("button", { name: "Copy Review lane group name" });
+    await copyReviewName.click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Review lane");
+    await expect(copyReviewName).toHaveAttribute("title", "Group name copied");
     await expect.poll(async () => page.evaluate(() => {
       const url = new URL(window.location.href);
       return {
@@ -5934,6 +5939,8 @@ test("workspace tab groups persist in the sidebar and remain manageable on mobil
     await expect(overview.getByRole("button", { name: "Edit Release lane tab group" })
       .locator('span[aria-hidden="true"]'))
       .toHaveCSS("background-color", "rgb(104, 223, 208)");
+    await overview.getByRole("button", { name: "Copy Release lane group name" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Release lane");
     await page.screenshot({ path: "artifacts/workspace-tab-groups-mobile.png" });
 
     await page.getByRole("button", { name: "Close session switcher" }).click();

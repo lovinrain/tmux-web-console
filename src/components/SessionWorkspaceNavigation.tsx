@@ -93,6 +93,7 @@ import { moveToNewWindowDisabledReason, newWindowFailureMessage, WorkspaceWindow
 import { WorkspaceRecentsDialog } from "./workspaceNavigation/WorkspaceRecentsDialog";
 import { WorkspaceFoldTab } from "./workspaceNavigation/WorkspaceFoldTab";
 import { WorkspaceFoldPreview } from "./workspaceNavigation/WorkspaceFoldPreview";
+import { WorkspaceGroupCopyNameButton } from "./workspaceNavigation/WorkspaceGroupCopyNameButton";
 export type { OpenTabInNewWindowMode, OpenTabInNewWindowResult, SessionWorkspaceNavigationProps, WorkspacePersistenceState, WorkspaceTabOrientation } from "./workspaceNavigation/types";
 
 
@@ -2391,6 +2392,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
                           <PlusIcon />
                         </button>
                       )}
+                      <WorkspaceGroupCopyNameButton name={group.name} className="workspace-tab-group-copy-name" />
                       {onSaveTabGroup && onDeleteTabGroup && (
                         <button
                           type="button"

@@ -32,6 +32,7 @@ import { activePane, EMPTY_SESSION_PARENTS, sessionTreeContext, tabTitle, WORKSP
 import { tabMoveResultIndex, tabMoveTargetIndex } from "./tabMovement";
 import type { SessionWorkspaceNavigationProps } from "./types";
 import { moveToNewWindowDisabledReason, newWindowFailureMessage, WorkspaceWindowActionError } from "./windowActions";
+import { WorkspaceGroupCopyNameButton } from "./WorkspaceGroupCopyNameButton";
 import { WorkspaceSessionRow } from "./WorkspaceSessionRow";
 import { isCompactWorkspaceViewport } from "./viewport";
 
@@ -365,47 +366,46 @@ export function WorkspaceRecentsDialog({
                         <small>{group.tabs.length}</small>
                         <EditIcon />
                       </button>
-                      {(onMoveTabGroup || onNewSessionInGroup) && (
-                        <span role="group" aria-label={`${group.name} tab group actions`}>
-                          {onMoveTabGroup && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onMoveTabGroup(group.id, -1);
-                                  setReorderAnnouncement(`${group.name} group moved up.`);
-                                }}
-                                disabled={groupStart === 0}
-                                aria-label={`Move ${group.name} group up`}
-                              >
-                                <ArrowUpIcon />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onMoveTabGroup(group.id, 1);
-                                  setReorderAnnouncement(`${group.name} group moved down.`);
-                                }}
-                                disabled={groupEnd === openSessions.length - 1}
-                                aria-label={`Move ${group.name} group down`}
-                              >
-                                <ArrowDownIcon />
-                              </button>
-                            </>
-                          )}
-                          {onNewSessionInGroup && (
+                      <span role="group" aria-label={`${group.name} tab group actions`}>
+                        {onMoveTabGroup && (
+                          <>
                             <button
                               type="button"
-                              onClick={() => onNewSessionInGroup(group.id)}
-                              disabled={Boolean(groupSessionDisabledReason)}
-                              aria-label={`Add a session to ${group.name}`}
-                              title={groupSessionDisabledReason ?? `Add a session to ${group.name}`}
+                              onClick={() => {
+                                onMoveTabGroup(group.id, -1);
+                                setReorderAnnouncement(`${group.name} group moved up.`);
+                              }}
+                              disabled={groupStart === 0}
+                              aria-label={`Move ${group.name} group up`}
                             >
-                              <PlusIcon />
+                              <ArrowUpIcon />
                             </button>
-                          )}
-                        </span>
-                      )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onMoveTabGroup(group.id, 1);
+                                setReorderAnnouncement(`${group.name} group moved down.`);
+                              }}
+                              disabled={groupEnd === openSessions.length - 1}
+                              aria-label={`Move ${group.name} group down`}
+                            >
+                              <ArrowDownIcon />
+                            </button>
+                          </>
+                        )}
+                        {onNewSessionInGroup && (
+                          <button
+                            type="button"
+                            onClick={() => onNewSessionInGroup(group.id)}
+                            disabled={Boolean(groupSessionDisabledReason)}
+                            aria-label={`Add a session to ${group.name}`}
+                            title={groupSessionDisabledReason ?? `Add a session to ${group.name}`}
+                          >
+                            <PlusIcon />
+                          </button>
+                        )}
+                        <WorkspaceGroupCopyNameButton name={group.name} />
+                      </span>
                     </div>
                     );
                   })}
