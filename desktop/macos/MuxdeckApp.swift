@@ -219,6 +219,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         openWindow(server: server, url: server.url)
     }
 
+    private func windowsToMerge(into browser: BrowserWindow) -> [NSWindow] {
+        guard browser.presentation.pair == nil, browser.window.attachedSheet == nil else { return [] }
+        let currentTabs = browser.window.tabGroup?.windows ?? [browser.window]
+        return browsers.filter {
+            $0.presentation.pair == nil && $0.window.attachedSheet == nil && !currentTabs.contains($0.window)
+        }.map(\.window)
+    }
+
+    @objc private func mergeAllWindows(_ sender: Any?) {
+        guard let browser = currentBrowser, let group = browser.window.tabGroup else { return }
+        let windows = windowsToMerge(into: browser)
+        guard !windows.isEmpty else { return }
+        for window in windows {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            group.addWindow(window)
+        }
+        group.selectedWindow = browser.window
+    }
+
     @objc private func toggleSplit(_ sender: Any?) {
         guard let browser = currentBrowser else { return }
         if let pair = browser.presentation.pair {
@@ -354,6 +373,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(mergeAllWindows(_:)) {
+            return currentBrowser.map { !windowsToMerge(into: $0).isEmpty } ?? false
+        }
         if item.action == #selector(toggleSplit(_:)) {
             let paired = currentBrowser?.presentation.pair != nil
             item.title = paired ? "Join Workspace Windows" : "Split Workspace Across Windows"
@@ -453,7 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(window, "Keep Navigator on Top", #selector(toggleNavigatorPin(_:)), "")
         window.addItem(.separator())
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        window.addItem(withTitle: "Merge All Windows", action: #selector(NSWindow.mergeAllWindows(_:)), keyEquivalent: "")
+        command(window, "Merge All Windows", #selector(mergeAllWindows(_:)), "")
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
         NSApp.mainMenu = menuBar

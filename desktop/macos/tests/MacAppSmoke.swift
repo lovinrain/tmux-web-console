@@ -75,6 +75,8 @@ struct MacAppSmoke {
         precondition(!merge.isEnabled, "Split windows must not make a regular window eligible to merge")
 
         let other = delegate.openWindow(server: server, url: nil)
+        other.window.miniaturize(nil)
+        await waitFor("a regular window to minimize before merging") { other.window.isMiniaturized }
         let url = URL(string: "session/example/", relativeTo: server.url)!.absoluteURL
         let workspace = delegate.openWindow(server: server, url: url)
         await waitFor("the workspace tab to finish loading") {
@@ -97,6 +99,8 @@ struct MacAppSmoke {
 
         workspace.window.makeKeyAndOrderFront(nil)
         await waitFor("the merged workspace tab to become key") { app.keyWindow === workspace.window }
+        windowMenu.update()
+        precondition(!merge.isEnabled, "Already grouped tabs must not count as separate windows")
         guard let split = windowMenu.item(withTitle: "Split Workspace Across Windows"),
               let splitAction = split.action else {
             fatalError("The Window menu must still offer to split a tabbed workspace")
