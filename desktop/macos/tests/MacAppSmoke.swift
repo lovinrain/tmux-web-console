@@ -9,6 +9,7 @@ struct MacAppSmoke {
         let server = MuxdeckServer("http://127.0.0.1:57483/mux/")!
         let profile = "io.github.lovinrain.Muxdeck.MacAppSmoke.\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: profile)!
+        preferences.set("tiles", forKey: "navigatorLayout")
         let delegate = AppDelegate(server: server, preferences: preferences)
         delegate.installMenus()
         guard let view = app.mainMenu?.items.compactMap(\.submenu).first(where: { $0.title == "View" }),
@@ -141,25 +142,21 @@ struct MacAppSmoke {
 
     @MainActor private static func checkNavigatorAppearance(view: NSMenu, delegate: AppDelegate,
                                                             session: BrowserWindow, navigator: BrowserWindow) async {
-        guard let layouts = view.item(withTitle: "Navigator Layout")?.submenu,
-              let tiles = layouts.item(withTitle: "Tiles"), let list = layouts.item(withTitle: "List"),
-              let sizes = view.item(withTitle: "Navigator Text Size")?.submenu,
+        precondition(view.item(withTitle: "Navigator Layout") == nil)
+        let usesTree = try? await navigator.webView.evaluateJavaScript(
+            "window.muxdeckDesktopWindow?.view === 'navigation' && !('layout' in window.muxdeckDesktopWindow)"
+        )
+        precondition(usesTree as? Bool == true, "The Navigator must ignore the old Tiles preference")
+        guard let sizes = view.item(withTitle: "Navigator Text Size")?.submenu,
               let actual = sizes.item(withTitle: "100%"), let larger = sizes.item(withTitle: "125%") else {
-            fatalError("The View menu must offer layout and text size for the Navigator")
+            fatalError("The View menu must offer text size for the Navigator")
         }
-        precondition(delegate.validateMenuItem(tiles) && tiles.state == .on)
         precondition(delegate.validateMenuItem(actual) && actual.state == .on)
-        let initialLayout = try? await navigator.webView.evaluateJavaScript("window.muxdeckDesktopWindow.layout")
-        precondition(initialLayout as? String == "tiles")
 
-        precondition(NSApp.sendAction(list.action!, to: list.target, from: list))
         precondition(NSApp.sendAction(larger.action!, to: larger.target, from: larger))
-        precondition(delegate.validateMenuItem(list) && list.state == .on)
         precondition(delegate.validateMenuItem(larger) && larger.state == .on)
         precondition(navigator.webView.pageZoom == 1.25 && session.webView.pageZoom == 1)
-        let changedLayout = try? await navigator.webView.evaluateJavaScript("window.muxdeckDesktopWindow.layout")
-        precondition(changedLayout as? String == "list")
-        print("The View menu sets Navigator layout and size independently of its paired session.")
+        print("The Navigator ignores the old Tiles preference and scales independently of its paired session.")
     }
 
     @MainActor private static func checkNavigatorCommands(app: NSApplication, delegate: AppDelegate,
@@ -177,7 +174,7 @@ struct MacAppSmoke {
         let pair = UUID()
         let session = delegate.openWindow(server: server, url: nil, presentation: .sessions(pair))
         let navigator = delegate.openWindow(server: server, url: nil, presentation: .navigator(pair))
-        precondition(navigator.navigatorLayout == .list && navigator.webView.pageZoom == 1.25)
+        precondition(navigator.webView.pageZoom == 1.25)
         precondition(session.webView.pageZoom == 1)
         session.window.makeKeyAndOrderFront(nil)
         await waitFor("the paired session window to become key") { app.keyWindow === session.window }

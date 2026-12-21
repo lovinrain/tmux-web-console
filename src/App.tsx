@@ -5055,12 +5055,7 @@ function AppRoutes() {
     const activePane = panes.find((pane) => activeWorkspacePane?.layoutId === paneLayout?.id
       && pane.id === activeWorkspacePane?.paneId) ?? panes[0];
     return withWorkspaceSyncNotice(
-      <main
-        className="desktop-workspace-navigation"
-        data-desktop-tabs="vertical"
-        data-navigator-layout={desktopWindow.layout ?? "list"}
-        aria-label="Workspace navigator"
-      >
+      <main className="desktop-workspace-navigation" data-desktop-tabs="vertical" aria-label="Workspace navigator">
         <ActivePaneSessionContext.Provider value={activePane?.session ?? null}>
           {renderWorkspaceNavigation(activeRoute?.sessionName ?? null, activeRoute?.recentsOpen)}
         </ActivePaneSessionContext.Provider>

@@ -117,31 +117,24 @@ test("split windows share temporary tabs and selection while other windows stay 
   await expect(tab(independent, gamma)).toBeVisible();
 });
 
-test("the Navigator tiles grouped tabs across the window and reflows at narrow widths", async ({ page }) => {
+test("the Navigator keeps grouped tabs in the original tree on wide windows with older Mac apps", async ({ page }) => {
   const search = searchWithWorkspaceState("", [alpha, beta, gamma], [
     { id: "review", name: "Review", color: "cyan", tabs: [alpha, beta], collapsed: false },
   ], { [beta]: alpha });
   await page.setViewportSize({ width: 1000, height: 740 });
-  await page.addInitScript(setPresentation, { view: "navigation", pair, layout: "tiles" });
+  const legacyPresentation = { view: "navigation", pair, layout: "tiles" } as const;
+  await page.addInitScript(setPresentation, legacyPresentation);
   await page.goto(`/mux/session/${alpha}${search}`);
 
-  const firstTile = nav(page).locator(`[data-workspace-session-name="${alpha}"]`);
-  const childTile = nav(page).locator(`[data-workspace-session-name="${beta}"]`);
-  await expect(childTile).toHaveAttribute("data-session-parent", alpha);
-  const first = (await firstTile.boundingBox())!;
-  const child = (await childTile.boundingBox())!;
-  expect(child.x).toBeGreaterThan(first.x + first.width);
-  expect(child.y).toBe(first.y);
-  await expect(childTile.getByRole("button", { name: `Close ${beta} quick tab` })).toBeVisible();
-
-  const verticalGap = async () => (await childTile.boundingBox())!.y - (await firstTile.boundingBox())!.y;
-  await page.setViewportSize({ width: 460, height: 740 });
-  await expect.poll(verticalGap).toBeGreaterThan(0);
-  await page.setViewportSize({ width: 1000, height: 740 });
-  await tab(page, beta).click();
-  await page.evaluate(setPresentation, { view: "navigation", pair, layout: "list" });
-  await expect(tab(page, beta)).toHaveAttribute("aria-selected", "true");
-  await expect.poll(verticalGap).toBeGreaterThan(0);
+  const parentRow = nav(page).locator(`[data-workspace-session-name="${alpha}"]`);
+  const childRow = nav(page).locator(`[data-workspace-session-name="${beta}"]`);
+  await expect(childRow).toHaveAttribute("data-session-parent", alpha);
+  const parent = (await parentRow.boundingBox())!;
+  const child = (await childRow.boundingBox())!;
+  expect(child.y).toBeGreaterThanOrEqual(parent.y + parent.height);
+  expect(child.x).toBeGreaterThan(parent.x);
+  expect(child.width).toBeLessThan(parent.width);
+  await expect(childRow.getByRole("button", { name: `Close ${beta} quick tab` })).toBeVisible();
 });
 
 test("the Navigator follows display title edits in the paired session window", async ({ page, context }) => {

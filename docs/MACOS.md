@@ -35,8 +35,9 @@ remembers the last custom URL, and each open window keeps its own server.
 
 1. Open a workspace session or a named pane view.
 2. Choose **Window → Split Workspace Across Windows** (⇧⌘D). The current window
-   shows the sessions and the new navigator shows the workspace tabs and
-   controls. With two connected displays, the navigator opens on the other one.
+   shows the sessions and the new Navigator shows the workspace tabs in a
+   single-column tree, with child tabs indented beneath their parents. With two
+   connected displays, the Navigator opens on the other one.
 3. Select a session or pane view in the navigator to show it in the paired
    window. Use macOS window controls to move, tile, or resize either window.
 
@@ -68,15 +69,11 @@ other. Closing a native window leaves its tmux sessions running.
 The paired views require a server running the frontend that supports split
 workspace windows.
 
-## Set the Navigator layout and text size
-
-With either half of a split focused, open **View → Navigator Layout**. **Tiles**
-arranges tabs across the available width and falls back to one column in a
-narrow window. **List** keeps the original single column.
+## Set the Navigator text size
 
 Use **View → Navigator Text Size** to scale the Navigator. **100%** restores
 its original size. The paired session window keeps its own size. Your most
-recent choices become the defaults for new Navigator windows.
+recent choice becomes the default for new Navigator windows.
 
 ## Choose a theme for each window
 

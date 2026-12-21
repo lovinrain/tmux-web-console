@@ -27,7 +27,6 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     let window: NSWindow
     let webView: WKWebView
     private(set) var presentation: WorkspaceWindow
-    private(set) var navigatorLayout: NavigatorLayout
     private(set) var windowTheme: WindowTheme?
     private let windowID = UUID()
     private weak var app: AppDelegate?
@@ -36,7 +35,6 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     init(server: MuxdeckServer, presentation: WorkspaceWindow, configuration: WKWebViewConfiguration, app: AppDelegate) {
         self.server = server
         self.presentation = presentation
-        self.navigatorLayout = app.preferredNavigatorLayout
         self.app = app
         // A popup gets its own scripts while sharing the opener's website data store.
         configuration.userContentController = WKUserContentController()
@@ -79,7 +77,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         self.presentation = presentation
         window.tabbingIdentifier = presentation.pair == nil ? "Muxdeck" : windowID.uuidString
         window.tabbingMode = presentation.pair == nil ? .automatic : .disallowed
-        let script = presentation.script(navigatorLayout: navigatorLayout)
+        let script = presentation.script
         let nativeWindow = """
         window.muxdeckNativeWindow = {
             id: '\(windowID.uuidString)',
@@ -92,12 +90,6 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
                                               injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.evaluateJavaScript(script, completionHandler: nil)
         updateTitle()
-    }
-
-    func setNavigatorLayout(_ layout: NavigatorLayout) {
-        guard navigatorLayout != layout else { return }
-        navigatorLayout = layout
-        setPresentation(presentation)
     }
 
     var navigatorTextSize: Int { Int((webView.pageZoom * 100).rounded()) }

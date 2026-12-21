@@ -1,12 +1,6 @@
 import AppKit
 import WebKit
 
-enum NavigatorLayout: String, CaseIterable {
-    case tiles, list
-
-    var title: String { rawValue.capitalized }
-}
-
 enum WorkspaceWindow {
     case combined
     case navigator(UUID)
@@ -24,12 +18,8 @@ enum WorkspaceWindow {
         return false
     }
 
-    func script(navigatorLayout: NavigatorLayout) -> String {
-        let value = pair.map { id in
-            let view = isNavigator ? "navigation" : "sessions"
-            let layout = isNavigator ? ", layout: '\(navigatorLayout.rawValue)'" : ""
-            return "{view: '\(view)', pair: '\(id.uuidString)'\(layout)}"
-        } ?? "null"
+    var script: String {
+        let value = pair.map { "{view: '\(isNavigator ? "navigation" : "sessions")', pair: '\($0.uuidString)'}" } ?? "null"
         return "window.muxdeckDesktopWindow = \(value); window.dispatchEvent(new Event('muxdeck-desktop-window'));"
     }
 }
@@ -104,7 +94,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private static let selectedServerKey = "selectedServerURL"
     private static let customServerKey = "customServerURL"
     private static let navigatorShortcutKey = "showNavigatorShortcut"
-    private static let navigatorLayoutKey = "navigatorLayout"
     private static let navigatorTextSizeKey = "navigatorTextSize"
     private static let navigatorTextSizes = [80, 90, 100, 110, 125, 150]
     private let hostedServer: MuxdeckServer
@@ -129,9 +118,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
               let shortcut = NavigatorShortcut(key: key, modifiers: NSEvent.ModifierFlags(rawValue: modifiers)),
               conflictingMenuItem(for: shortcut) == nil else { return .standard }
         return shortcut
-    }
-    var preferredNavigatorLayout: NavigatorLayout {
-        preferences.string(forKey: Self.navigatorLayoutKey).flatMap(NavigatorLayout.init(rawValue:)) ?? .tiles
     }
     var preferredNavigatorTextSize: Int {
         let size = preferences.integer(forKey: Self.navigatorTextSizeKey)
@@ -284,12 +270,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.makeKeyAndOrderFront(sender)
     }
 
-    @objc private func selectNavigatorLayout(_ item: NSMenuItem) {
-        guard let navigator = currentNavigator, let layout = item.representedObject as? NavigatorLayout else { return }
-        navigator.setNavigatorLayout(layout)
-        preferences.set(layout.rawValue, forKey: Self.navigatorLayoutKey)
-    }
-
     @objc private func selectNavigatorTextSize(_ item: NSMenuItem) {
         guard let navigator = currentNavigator else { return }
         navigator.setNavigatorTextSize(item.tag)
@@ -387,12 +367,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return navigator != nil
         }
         if item.action == #selector(showNavigator(_:)) { return currentNavigator != nil }
-        if item.action == #selector(selectNavigatorLayout(_:)) {
-            let navigator = currentNavigator
-            let layout = item.representedObject as? NavigatorLayout
-            item.state = navigator?.navigatorLayout == layout ? .on : .off
-            return navigator != nil
-        }
         if item.action == #selector(selectNavigatorTextSize(_:)) {
             let navigator = currentNavigator
             item.state = navigator?.navigatorTextSize == item.tag ? .on : .off
@@ -449,11 +423,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let theme = view.addItem(withTitle: "Window Theme", action: nil, keyEquivalent: "")
         theme.submenu = windowThemeMenu
         refreshWindowThemeMenu()
-        let navigatorLayout = NSMenu(title: "Navigator Layout")
-        view.addItem(withTitle: navigatorLayout.title, action: nil, keyEquivalent: "").submenu = navigatorLayout
-        for layout in NavigatorLayout.allCases {
-            command(navigatorLayout, layout.title, #selector(selectNavigatorLayout(_:)), "").representedObject = layout
-        }
         let navigatorTextSize = NSMenu(title: "Navigator Text Size")
         view.addItem(withTitle: navigatorTextSize.title, action: nil, keyEquivalent: "").submenu = navigatorTextSize
         for size in Self.navigatorTextSizes {
