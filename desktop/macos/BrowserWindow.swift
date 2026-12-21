@@ -46,7 +46,6 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         window.isReleasedWhenClosed = false
-        window.tabbingMode = .disallowed
         window.collectionBehavior = .fullScreenPrimary
         window.contentMinSize = NSSize(width: 360, height: 340)
         window.subtitle = server.url.absoluteString
@@ -78,6 +77,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
             setNavigatorTextSize(100)
         }
         self.presentation = presentation
+        window.tabbingIdentifier = presentation.pair == nil ? "Muxdeck" : windowID.uuidString
+        window.tabbingMode = presentation.pair == nil ? .automatic : .disallowed
         let script = presentation.script(navigatorLayout: navigatorLayout)
         let nativeWindow = """
         window.muxdeckNativeWindow = {

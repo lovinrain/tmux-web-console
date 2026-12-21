@@ -50,12 +50,80 @@ struct MacAppSmoke {
             navigator.window.close()
             precondition(session.presentation.pair == nil && session.windowTheme?.selected == "muxdeck")
             print("The Window Theme menu updates only the focused window and follows focus.")
+            await checkWindowMerging(app: app, delegate: delegate, existing: session)
             await checkNavigatorCommands(app: app, delegate: delegate, server: server)
             await checkServers(app: app, delegate: delegate, preferences: preferences, existing: session)
             preferences.removePersistentDomain(forName: profile)
             app.terminate(nil)
         }
         app.run()
+    }
+
+    @MainActor private static func checkWindowMerging(app: NSApplication, delegate: AppDelegate,
+                                                      existing: BrowserWindow) async {
+        guard let windowMenu = app.windowsMenu, let merge = windowMenu.item(withTitle: "Merge All Windows"),
+              let mergeAction = merge.action else {
+            fatalError("The Window menu must contain Merge All Windows")
+        }
+        let server = existing.server
+        let pair = UUID()
+        let sessions = delegate.openWindow(server: server, url: nil, presentation: .sessions(pair))
+        let navigator = delegate.openWindow(server: server, url: nil, presentation: .navigator(pair))
+        existing.window.makeKeyAndOrderFront(nil)
+        await waitFor("the only regular window to become key") { app.keyWindow === existing.window }
+        windowMenu.update()
+        precondition(!merge.isEnabled, "Split windows must not make a regular window eligible to merge")
+
+        let other = delegate.openWindow(server: server, url: nil)
+        let url = URL(string: "session/example/", relativeTo: server.url)!.absoluteURL
+        let workspace = delegate.openWindow(server: server, url: url)
+        await waitFor("the workspace tab to finish loading") {
+            app.keyWindow === workspace.window && workspace.canSplit
+        }
+        precondition([existing, other, workspace].allSatisfy { ($0.window.tabbedWindows?.count ?? 1) == 1 },
+                     "New windows must begin separately")
+        _ = try? await workspace.webView.evaluateJavaScript("window.muxdeckSmokeTabMarker = true")
+        windowMenu.update()
+        precondition(merge.isEnabled && app.sendAction(mergeAction, to: merge.target, from: merge),
+                     "The Window menu must enable merging multiple regular windows")
+        await waitFor("the three regular windows to share a tab group") {
+            workspace.window.tabGroup?.windows.count == 3
+                && existing.window.tabGroup === workspace.window.tabGroup
+                && other.window.tabGroup === workspace.window.tabGroup
+        }
+        precondition([sessions, navigator].allSatisfy {
+            $0.window.isVisible && ($0.window.tabbedWindows?.count ?? 1) == 1
+        }, "Paired windows must stay visible and separate")
+
+        workspace.window.makeKeyAndOrderFront(nil)
+        await waitFor("the merged workspace tab to become key") { app.keyWindow === workspace.window }
+        guard let split = windowMenu.item(withTitle: "Split Workspace Across Windows"),
+              let splitAction = split.action else {
+            fatalError("The Window menu must still offer to split a tabbed workspace")
+        }
+        precondition(app.sendAction(splitAction, to: split.target, from: split))
+        await waitFor("the workspace to leave its tab group and open a Navigator") {
+            workspace.presentation.pair != nil && workspace.window.isVisible && app.keyWindow !== workspace.window
+        }
+        precondition((workspace.window.tabbedWindows?.count ?? 1) == 1
+                     && existing.window.tabGroup?.windows.count == 2
+                     && existing.window.tabGroup === other.window.tabGroup)
+        let marker = try? await workspace.webView.evaluateJavaScript("window.muxdeckSmokeTabMarker")
+        precondition(marker as? Bool == true, "Merging and splitting must keep the original web view loaded")
+
+        precondition(delegate.validateMenuItem(split) && split.title == "Join Workspace Windows")
+        precondition(app.sendAction(splitAction, to: split.target, from: split))
+        await waitFor("the joined workspace to regain focus") {
+            workspace.presentation.pair == nil && app.keyWindow === workspace.window
+        }
+        windowMenu.update()
+        precondition(merge.isEnabled, "Joining a split must restore its ability to merge")
+
+        workspace.window.close()
+        other.window.close()
+        navigator.window.close()
+        sessions.window.close()
+        print("Merge All Windows groups regular windows and preserves the split and join workflow.")
     }
 
     @MainActor private static func checkNavigatorAppearance(view: NSMenu, delegate: AppDelegate,

@@ -228,6 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         guard browser.canSplit, let url = browser.webView.url else { return }
+        if let tabGroup = browser.window.tabGroup, tabGroup.windows.count > 1 {
+            tabGroup.removeWindow(browser.window)
+            browser.window.makeKeyAndOrderFront(nil)
+        }
         let pair = UUID()
         browser.setPresentation(.sessions(pair))
         let navigator = openWindow(server: browser.server, url: url, presentation: .navigator(pair))
@@ -382,6 +386,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func installMenus() {
+        // Keep new windows separate until the user chooses to group them.
+        NSWindow.allowsAutomaticWindowTabbing = false
         let menuBar = NSMenu()
         func menu(_ title: String) -> NSMenu {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -447,6 +453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(window, "Keep Navigator on Top", #selector(toggleNavigatorPin(_:)), "")
         window.addItem(.separator())
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Merge All Windows", action: #selector(NSWindow.mergeAllWindows(_:)), keyEquivalent: "")
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
         NSApp.mainMenu = menuBar

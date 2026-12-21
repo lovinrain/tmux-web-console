@@ -57,6 +57,10 @@ Workspace shortcuts such as `Ctrl+Shift+2` to select the second tab and
 **New window** action opens it directly in an independent window. Split each
 workspace separately if you want its own navigator.
 
+From a regular window, choose **Window → Merge All Windows** to group regular
+Muxdeck windows into macOS tabs. Paired Navigator and Sessions windows stay
+separate.
+
 Choose **Window → Join Workspace Windows** (⇧⌘D) to bring navigation back into
 the sessions window. Closing either half restores the combined view in the
 other. Closing a native window leaves its tmux sessions running.
