@@ -319,6 +319,50 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("LiveTerminal attachment", () => {
+  it("keeps processing Antigravity output during the first paint hold and reveals a continuing stream", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    render(<LiveTerminal session="agent" ignoreSize={false} theme="dark" agentKind="agy" {...callbacks} />);
+    const terminal = terminalMocks.instances[0];
+    const socket = socketMocks.instances[0];
+    const output = new Uint8Array([65]);
+
+    socket.emitMessage(output.buffer);
+    expect(terminal.element).toHaveAttribute("data-initial-redraw");
+    expect(terminal.write).toHaveBeenCalledWith(output);
+    act(() => vi.advanceTimersByTime(180));
+    socket.emitMessage(output.buffer);
+    expect(terminal.element).toHaveAttribute("data-initial-redraw");
+    act(() => vi.advanceTimersByTime(20));
+    socket.emitMessage(output.buffer);
+    expect(terminal.element).not.toHaveAttribute("data-initial-redraw");
+    expect(terminal.write).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets another agent's initial output paint immediately", () => {
+    render(<LiveTerminal session="agent" ignoreSize={false} theme="dark" agentKind="codex" {...callbacks} />);
+    const terminal = terminalMocks.instances[0];
+    const output = new Uint8Array([65]);
+    socketMocks.instances[0].emitMessage(output.buffer);
+    expect(terminal.write).toHaveBeenCalledWith(output);
+    expect(terminal.element).not.toHaveAttribute("data-initial-redraw");
+  });
+
+  it("sends the new size on open when the terminal changed during the handshake", () => {
+    render(<LiveTerminal session="agent" ignoreSize={false} theme="dark" {...callbacks} />);
+    const terminal = terminalMocks.instances[0];
+    const socket = socketMocks.instances[0];
+    const query = new URL(socket.url).searchParams;
+    expect(query.get("cols")).toBe("80");
+    expect(query.get("rows")).toBe("24");
+
+    terminal.cols = 100;
+    terminal.rows = 40;
+    socket.emit("open");
+    expect(socket.send).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ type: "resize", cols: 100, rows: 40 }));
+  });
+});
+
 describe("LiveTerminal browser copy mode", () => {
   it("transfers browser focus on the existing socket even when terminal dimensions stay unchanged", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -847,6 +891,7 @@ describe("LiveTerminal themes", () => {
     const socket = socketMocks.instances[0];
     const resizeObserver = resizeObserverMocks.instances[0];
     socket.emit("open");
+    expect(socket.send).not.toHaveBeenCalled();
     terminalMocks.fit.mockClear();
     terminal.refresh.mockClear();
     socket.send.mockClear();
@@ -1137,7 +1182,7 @@ describe("LiveTerminal themes", () => {
     expect(terminalMocks.fit).toHaveBeenCalledTimes(1);
 
     socket.emit("open");
-    expect(socket.send).toHaveBeenCalledTimes(1);
+    expect(socket.send).not.toHaveBeenCalled();
 
     view.rerender(
       <LiveTerminal
@@ -1152,7 +1197,7 @@ describe("LiveTerminal themes", () => {
     expect(terminalMocks.instances).toHaveLength(1);
     expect(socketMocks.instances).toHaveLength(1);
     expect(terminalMocks.fit).toHaveBeenCalledTimes(1);
-    expect(socket.send).toHaveBeenCalledTimes(1);
+    expect(socket.send).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1218,14 +1263,14 @@ describe("LiveTerminal themes", () => {
     expect(codexThemeMocks.setTheme).toHaveBeenLastCalledWith("light", LIGHT_TERMINAL_THEME.background);
     expect(terminalMocks.instances).toHaveLength(1);
     expect(socketMocks.instances).toHaveLength(1);
-    expect(socket.send).toHaveBeenCalledTimes(1);
+    expect(socket.send).not.toHaveBeenCalled();
 
     view.rerender(
       <LiveTerminal session="agent" ignoreSize={false} theme="light" agentKind="claude" {...callbacks} />,
     );
     expect(codexThemeMocks.dispose).toHaveBeenCalledTimes(1);
     expect(terminalMocks.instances).toHaveLength(1);
-    expect(socket.send).toHaveBeenCalledTimes(1);
+    expect(socket.send).not.toHaveBeenCalled();
   });
 
   it("ignores queued events from the disposed socket after switching sessions", async () => {
@@ -1272,7 +1317,7 @@ describe("LiveTerminal themes", () => {
     expect(oldTerminal.write).not.toHaveBeenCalled();
     expect(callbacks.onPaneChange).not.toHaveBeenCalled();
     expect(callbacks.onStateChange).toHaveBeenCalledTimes(stateCallCount);
-    expect(activeSocket.send).toHaveBeenCalledTimes(1);
+    expect(activeSocket.send).not.toHaveBeenCalled();
   });
 });
 

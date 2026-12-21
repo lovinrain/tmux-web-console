@@ -82,6 +82,7 @@ interface TerminalAttachmentFeedback {
 }
 
 const encoder = new TextEncoder();
+const ANTIGRAVITY_INITIAL_PAINT_MS = 200;
 const SUBMISSION_TIMEOUT_MS = 5_000;
 let submissionCounter = 0;
 
@@ -875,15 +876,37 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         scheduleFitAndResize();
       };
 
+      let firstOutput = true;
+      let initialPaintTimer: number | undefined;
+      const revealInitialPaint = () => {
+        window.clearTimeout(initialPaintTimer);
+        initialPaintTimer = undefined;
+        terminalElement?.removeAttribute("data-initial-redraw");
+      };
+      const writeOutput = (data: Uint8Array) => {
+        if (firstOutput && data.byteLength > 0) {
+          firstOutput = false;
+          if (agentKindRef.current === "agy" && terminalElement) {
+            // Attaching can resize the pane. Antigravity can clear and redraw it across
+            // multiple frames. Let xterm process them behind a bounded visual hold.
+            terminalElement.setAttribute("data-initial-redraw", "");
+            initialPaintTimer = window.setTimeout(revealInitialPaint, ANTIGRAVITY_INITIAL_PAINT_MS);
+          }
+        }
+        terminal.write(data);
+      };
+
       const connect = () => {
         if (cancelled || ended) return;
         onStateChange(attempts > 0 ? "reconnecting" : "connecting");
+        const { cols, rows } = terminal;
         const socket = new WebSocket(
-          terminalWebSocketUrl(session, terminal.cols, terminal.rows, ignoreSize, identity,
+          terminalWebSocketUrl(session, cols, rows, ignoreSize, identity,
             viewId ? { id: viewId, scope: viewScope ?? null, group: viewGroup ?? null } : undefined),
         );
         socket.binaryType = "arraybuffer";
         socketRef.current = socket;
+        lastResize = { socket, cols, rows };
 
         socket.addEventListener("open", () => {
           if (!cancelled) sendResize();
@@ -891,12 +914,12 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         socket.addEventListener("message", (event) => {
           if (cancelled || evicted) return;
           if (event.data instanceof ArrayBuffer) {
-            terminal.write(new Uint8Array(event.data));
+            writeOutput(new Uint8Array(event.data));
             return;
           }
           if (event.data instanceof Blob) {
             void event.data.arrayBuffer().then((data) => {
-              if (!cancelled && !evicted) terminal.write(new Uint8Array(data));
+              if (!cancelled && !evicted) writeOutput(new Uint8Array(data));
             });
             return;
           }
@@ -951,6 +974,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
               onStateChange("ended");
               socket.close();
             } else if (message.type === "error") {
+              revealInitialPaint();
               terminal.writeln(`\r\n[Muxdeck: ${message.message || "terminal error"}]`);
               onStateChange("error");
             }
@@ -959,6 +983,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
           }
         });
         socket.addEventListener("close", (event) => {
+          revealInitialPaint();
           if (socketRef.current === socket) socketRef.current = null;
           rejectPendingSubmissions();
           rejectHistoryRequests(socket);
@@ -1004,6 +1029,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
 
       return () => {
         cancelled = true;
+        revealInitialPaint();
         submitRef.current = async () => false;
         rejectPendingSubmissions();
         onStateChange("disconnected");

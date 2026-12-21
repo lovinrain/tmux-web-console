@@ -11648,6 +11648,10 @@ html.scoped-note-resizing-bottom-left * {
   height: 100%;
 }
 
+.terminal-host .xterm[data-initial-redraw] {
+  opacity: 0;
+}
+
 .terminal-host .xterm-viewport {
   scrollbar-color: #465040 #151915;
   scrollbar-width: thin;
