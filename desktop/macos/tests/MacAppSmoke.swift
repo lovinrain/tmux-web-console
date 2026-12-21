@@ -105,9 +105,12 @@ struct MacAppSmoke {
               let splitAction = split.action else {
             fatalError("The Window menu must still offer to split a tabbed workspace")
         }
+        let windowsBeforeSplit = Set(app.windows)
         precondition(app.sendAction(splitAction, to: split.target, from: split))
         await waitFor("the workspace to leave its tab group and open a Navigator") {
-            workspace.presentation.pair != nil && workspace.window.isVisible && app.keyWindow !== workspace.window
+            workspace.presentation.pair != nil && workspace.window.isVisible && app.windows.contains {
+                !windowsBeforeSplit.contains($0) && $0.isVisible && ($0.contentView as? WKWebView)?.url == url
+            }
         }
         precondition((workspace.window.tabbedWindows?.count ?? 1) == 1
                      && existing.window.tabGroup?.windows.count == 2
@@ -115,13 +118,19 @@ struct MacAppSmoke {
         let marker = try? await workspace.webView.evaluateJavaScript("window.muxdeckSmokeTabMarker")
         precondition(marker as? Bool == true, "Merging and splitting must keep the original web view loaded")
 
+        workspace.window.makeKeyAndOrderFront(nil)
+        await waitFor("the split workspace to become key") { app.keyWindow === workspace.window }
         precondition(delegate.validateMenuItem(split) && split.title == "Join Workspace Windows")
         precondition(app.sendAction(splitAction, to: split.target, from: split))
         await waitFor("the joined workspace to regain focus") {
             workspace.presentation.pair == nil && app.keyWindow === workspace.window
         }
         windowMenu.update()
-        precondition(merge.isEnabled, "Joining a split must restore its ability to merge")
+        precondition(merge.isEnabled && app.sendAction(mergeAction, to: merge.target, from: merge),
+                     "Joining a split must restore its ability to merge")
+        await waitFor("the joined workspace to return to its former tab group") {
+            workspace.window.tabGroup?.windows.count == 3 && workspace.window.tabGroup === existing.window.tabGroup
+        }
 
         workspace.window.close()
         other.window.close()
