@@ -17,6 +17,7 @@ interface MockTerminalInstance {
   };
   cols: number;
   rows: number;
+  modes: { mouseTrackingMode: string };
   element?: HTMLElement;
   keyHandler?: (event: KeyboardEvent) => boolean;
   emitData: (data: string) => void;
@@ -90,7 +91,7 @@ vi.mock("@xterm/xterm", () => ({
     options: Record<string, unknown>;
     cols = 80;
     rows = 24;
-    modes = { bracketedPasteMode: false };
+    modes = { bracketedPasteMode: false, mouseTrackingMode: "any" };
     buffer = {
       active: {
         viewportY: 0,
@@ -553,6 +554,25 @@ describe("LiveTerminal browser copy mode", () => {
       key: "c",
       ctrlKey: true,
     }))).toBe(true);
+  });
+});
+
+describe("LiveTerminal selection", () => {
+  it.each(["Linux x86_64", "MacIntel"])("starts a new selection on %s when the program does not read the mouse", (platform) => {
+    vi.spyOn(window.navigator, "platform", "get").mockReturnValue(platform);
+    render(<LiveTerminal session="agent" ignoreSize={false} browserCopyMode theme="dark" {...callbacks} />);
+    const terminal = terminalMocks.instances[0];
+    terminal.modes.mouseTrackingMode = "none";
+    const presses: MouseEvent[] = [];
+    terminal.element!.addEventListener("mousedown", (event) => presses.push(event));
+    const press = (shiftKey: boolean) => terminal.element!.querySelector(".xterm-screen")!.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1, detail: 1, shiftKey }),
+    );
+
+    // xterm would take Shift as a request to extend the last selection.
+    press(false);
+    press(true);
+    expect(presses.map((event) => [event.shiftKey, event.altKey])).toEqual([[false, false], [true, false]]);
   });
 });
 

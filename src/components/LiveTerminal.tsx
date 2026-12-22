@@ -104,7 +104,8 @@ function openTerminalWebLink(uri: string): void {
   }
 }
 
-function copyMouseEvent(event: MouseEvent, forceMacSelection = false): MouseEvent {
+/** Copies an event for xterm's text selection, holding down `modifier` if there is one. */
+function copyMouseEvent(event: MouseEvent, modifier: "altKey" | "shiftKey" | null): MouseEvent {
   return new MouseEvent(event.type, {
     bubbles: true,
     cancelable: true,
@@ -116,8 +117,8 @@ function copyMouseEvent(event: MouseEvent, forceMacSelection = false): MouseEven
     clientX: event.clientX,
     clientY: event.clientY,
     ctrlKey: event.ctrlKey,
-    shiftKey: forceMacSelection ? event.shiftKey : true,
-    altKey: forceMacSelection ? true : event.altKey,
+    shiftKey: event.shiftKey || modifier === "shiftKey",
+    altKey: event.altKey || modifier === "altKey",
     metaKey: event.metaKey,
     button: event.button,
     buttons: event.buttons,
@@ -713,22 +714,30 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         ) link.activate(event);
       };
 
+      // While a program reads the mouse, xterm selects only with a modifier held. Otherwise it
+      // always selects, and Shift would just move the end of an earlier selection.
+      const selectionModifier = () => {
+        if (terminal.modes.mouseTrackingMode === "none") return null;
+        return macBrowser ? "altKey" : "shiftKey";
+      };
+
       const handleCopyMouseDown = (event: MouseEvent) => {
         if (!browserCopyModeRef.current || replayedMouseEvents.has(event)) return;
         event.stopImmediatePropagation();
         if (event.button !== 0 || !terminalElement) return;
         event.preventDefault();
         copySelectionActiveRef.current = true;
-        const forcedEvent = copyMouseEvent(event, macBrowser);
+        const modifier = selectionModifier();
+        const forcedEvent = copyMouseEvent(event, modifier);
         const previousMacSelection = terminal.options.macOptionClickForcesSelection;
-        if (macBrowser) terminal.options.macOptionClickForcesSelection = true;
+        if (modifier === "altKey") terminal.options.macOptionClickForcesSelection = true;
         try {
           dispatchMouseEvent(
             event.target instanceof Element ? event.target : terminalElement,
             forcedEvent,
           );
         } finally {
-          if (macBrowser) {
+          if (modifier === "altKey") {
             terminal.options.macOptionClickForcesSelection = previousMacSelection;
           }
         }
@@ -743,7 +752,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         ) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        dispatchMouseEvent(terminalDocument, copyMouseEvent(event, macBrowser));
+        dispatchMouseEvent(terminalDocument, copyMouseEvent(event, selectionModifier()));
         if (event.type === "mouseup") copySelectionActiveRef.current = false;
       };
 
