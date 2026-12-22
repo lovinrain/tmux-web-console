@@ -3138,6 +3138,7 @@ export function ConsoleScreen({
           ignoreSize={ignoreSize}
           layoutSuspended={mobileInputDistractionFree}
           browserCopyMode={desktopCopyMode}
+          noteSession={sessionName}
           onSelectionChange={setNoteSelection}
           layoutRefreshToken={[
             activeMobileFocus,

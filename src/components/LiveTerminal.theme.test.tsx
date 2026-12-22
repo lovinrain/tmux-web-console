@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createRef, useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useTerminalSelection } from "../terminalSelection";
 import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME, TERMINAL_PALETTE_THEMES } from "../terminalTheme";
 import type { ThemePaletteId } from "../themePresets";
 import { LiveTerminal, type LiveTerminalHandle } from "./LiveTerminal";
@@ -18,6 +19,8 @@ interface MockTerminalInstance {
   cols: number;
   rows: number;
   modes: { mouseTrackingMode: string };
+  selection: string;
+  emitSelectionChange: () => void;
   element?: HTMLElement;
   keyHandler?: (event: KeyboardEvent) => boolean;
   emitData: (data: string) => void;
@@ -92,6 +95,8 @@ vi.mock("@xterm/xterm", () => ({
     cols = 80;
     rows = 24;
     modes = { bracketedPasteMode: false, mouseTrackingMode: "any" };
+    selection = "";
+    emitSelectionChange = () => {};
     buffer = {
       active: {
         viewportY: 0,
@@ -141,8 +146,12 @@ vi.mock("@xterm/xterm", () => ({
       return { dispose: vi.fn() };
     }
     onScroll() { return { dispose: vi.fn() }; }
-    onSelectionChange() { return { dispose: vi.fn() }; }
-    getSelection() { return ""; }
+    onSelectionChange(handler: () => void) {
+      this.emitSelectionChange = handler;
+      return { dispose: vi.fn() };
+    }
+    getSelection() { return this.selection; }
+    getSelectionPosition() { return undefined; }
   },
 }));
 
@@ -573,6 +582,22 @@ describe("LiveTerminal selection", () => {
     press(false);
     press(true);
     expect(presses.map((event) => [event.shiftKey, event.altKey])).toEqual([[false, false], [true, false]]);
+  });
+
+  it("offers clean text of the session to the notes until the terminal closes", () => {
+    const { result: selection } = renderHook(() => useTerminalSelection());
+    const onSelectionChange = vi.fn();
+    const view = render(<LiveTerminal session="agent" noteSession="agent" ignoreSize={false} theme="dark"
+      onSelectionChange={onSelectionChange} {...callbacks} />);
+    const terminal = terminalMocks.instances[0];
+    terminal.selection = "  first row   \n  second row  \n\n";
+    act(() => terminal.emitSelectionChange());
+    expect(selection.current).toEqual({ text: "first row\nsecond row", session: "agent" });
+    expect(onSelectionChange).toHaveBeenLastCalledWith("first row\nsecond row");
+
+    view.unmount();
+    expect(selection.current).toBeNull();
+    expect(onSelectionChange).toHaveBeenLastCalledWith("");
   });
 });
 

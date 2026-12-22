@@ -27,6 +27,8 @@ import type { TerminalSubmissionTerminator } from "../terminalInput";
 import { TerminalFileLinkProvider } from "../terminalFileLinks";
 import { captureTerminal, type TerminalCaptureSnapshot } from "../terminalCapture";
 import type { TerminalRowTheme } from "../terminalRowTheme";
+import { publishTerminalSelection } from "../terminalSelection";
+import { selectionNoteText } from "../terminalSelectionText";
 import { TERMINAL_PALETTE_THEMES, type TerminalThemeMode } from "../terminalTheme";
 import { useOptionalTheme } from "../theme";
 import type { ConnectionState } from "../types";
@@ -65,11 +67,14 @@ interface LiveTerminalProps {
   layoutRefreshToken?: string;
   theme: TerminalThemeMode;
   agentKind?: SessionKind;
+  /** Session whose note takes text selected here. Not set for utility shells. */
+  noteSession?: string;
   onUploadAttachment?: SessionAttachmentUploader;
   onOpenFilePath?: (path: string) => void;
   onStateChange: (state: ConnectionState) => void;
   onPaneChange: (paneId: string | null) => void;
   onHistoryNavigation?: (action: TerminalHistoryAction, result: TerminalHistoryResult) => void;
+  /** Receives the selected text, cleaned for a note. */
   onSelectionChange?: (text: string) => void;
 }
 
@@ -145,6 +150,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
     layoutRefreshToken = "default",
     theme,
     agentKind,
+    noteSession,
     onUploadAttachment,
     onOpenFilePath,
     onStateChange,
@@ -163,6 +169,8 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
     selectionCallbackRef.current = onSelectionChange;
     const agentKindRef = useRef(agentKind);
     agentKindRef.current = agentKind;
+    const noteSessionRef = useRef(noteSession);
+    noteSessionRef.current = noteSession;
     const promptThemeRef = useRef<TerminalRowTheme | null>(null);
     const socketRef = useRef<WebSocket | null>(null);
     const onViewEvictedRef = useRef(onViewEvicted);
@@ -643,8 +651,11 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       terminal.loadAddon(fit);
       terminal.open(hostRef.current);
       terminalRef.current = terminal;
+      // An agent can redraw the rows later, so the text is read right away.
       const selection = terminal.onSelectionChange(() => {
-        selectionCallbackRef.current?.(terminal.getSelection());
+        const text = selectionNoteText(terminal, agentKindRef.current);
+        publishTerminalSelection(terminal, text, noteSessionRef.current);
+        selectionCallbackRef.current?.(text);
       });
       let suppressTerminalInput = false;
       terminalElement = terminal.element;
@@ -1077,6 +1088,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         promptThemeRef.current = null;
         terminal.dispose();
         selection.dispose();
+        publishTerminalSelection(terminal, "");
         selectionCallbackRef.current?.("");
         terminalRef.current = null;
       };

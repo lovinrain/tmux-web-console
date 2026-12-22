@@ -25,9 +25,12 @@
   display: none;
 }
 
-.desktop-focus-notes-panel .scoped-sticky-note {
+.desktop-focus-notes-panel .scoped-sticky-note-slot {
   width: 100%;
   min-width: 0;
+}
+
+.desktop-focus-notes-panel .scoped-sticky-note {
   height: 56px;
   min-height: 56px;
   grid-template-columns: 18px minmax(0, 1fr);

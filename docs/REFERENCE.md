@@ -1357,6 +1357,9 @@ active saved workspace, and `Session` follows the active native tmux session
 across workspaces. A temporary workspace cannot have its own note, but its Common
 and Session cards remain available. Selecting a card opens a focused editor;
 changes autosave after a short pause and are flushed before the editor closes.
+While text is selected in the terminal, each card also has a `＋` button that adds
+it to that note without the agent's line wraps and decoration; see
+[Add selected text to a note](NOTE_CAPTURES.md#add-selected-text-to-a-note).
 Each scope is a notebook with up to 128 named pages. Existing single-note text
 is migrated into `Page 1`; page content has no separate character validator
 (the HTTP request boundary still protects the service). Opening or restoring a

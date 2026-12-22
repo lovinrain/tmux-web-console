@@ -1,0 +1,85 @@
+/* The card fills its slot, and the button stands on top of the card's icon. */
+.scoped-sticky-note-slot {
+  position: relative;
+}
+
+.scoped-sticky-note-slot.has-selection > .scoped-sticky-note {
+  transform: none;
+}
+
+.selection-note-button {
+  --note-accent: #f1c565;
+  position: absolute;
+  z-index: 2;
+  inset: 0 auto 0 0;
+  display: grid;
+  width: 28px;
+  padding: 0;
+  place-items: center;
+  color: #12160f;
+  background: var(--note-accent);
+  border: 0;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--note-accent) 60%, #000);
+  cursor: pointer;
+  animation: selection-note-button-in 140ms ease-out;
+}
+
+.selection-note-button.workspace {
+  --note-accent: var(--cyan);
+}
+
+.selection-note-button.session {
+  --note-accent: var(--acid);
+}
+
+.selection-note-button > svg {
+  width: 18px;
+  height: 18px;
+}
+
+.selection-note-button:hover:not([aria-disabled="true"]) {
+  filter: brightness(1.15);
+}
+
+.selection-note-button:focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: 1px;
+}
+
+.selection-note-button[aria-disabled="true"] {
+  cursor: default;
+}
+
+.selection-note-button.adding {
+  opacity: 0.6;
+}
+
+html[data-theme="light"] .selection-note-button {
+  color: #fff;
+}
+
+html[data-theme="light"] .selection-note-button.common {
+  --note-accent: #8a6100;
+}
+
+@keyframes selection-note-button-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selection-note-button {
+    animation: none;
+  }
+}
+
+/* A card that shows only its icon keeps its character count below the button. */
+@container scoped-note-rail (max-width: 255px) {
+  .selection-note-button {
+    inset: 0 0 12px;
+    width: auto;
+  }
+}

@@ -12316,9 +12316,12 @@ button[data-hold-scroll="true"] {
     display: none;
   }
 
-  .console-shell[data-console-header-tray="true"] .scoped-sticky-note {
+  .console-shell[data-console-header-tray="true"] .scoped-sticky-note-slot {
     width: 100%;
     min-width: 0;
+  }
+
+  .console-shell[data-console-header-tray="true"] .scoped-sticky-note {
     height: 56px;
     grid-template-columns: 18px minmax(0, 1fr);
     justify-items: stretch;
@@ -12611,17 +12614,22 @@ button[data-hold-scroll="true"] {
     transform: rotate(180deg);
   }
 
+  .scoped-sticky-note-slot {
+    width: min(116px, 9vw);
+    min-width: 34px;
+    flex: 1 1 0;
+  }
+
   .scoped-sticky-note {
     --note-accent: #f1c565;
     --note-card: #312c18;
     position: relative;
     display: grid;
-    width: min(116px, 9vw);
-    min-width: 34px;
+    width: 100%;
+    min-width: 0;
     height: 46px;
     min-height: 46px;
     grid-template-columns: 18px minmax(0, 1fr);
-    flex: 1 1 0;
     align-items: center;
     gap: 7px;
     padding: 5px 8px 5px 7px;
@@ -14886,7 +14894,7 @@ html.history-resizing * {
     flex-basis: 248px;
   }
 
-  .scoped-sticky-note {
+  .scoped-sticky-note-slot {
     width: auto;
     min-width: 34px;
   }
@@ -15142,13 +15150,16 @@ html.history-resizing * {
     display: none;
   }
 
-  .scoped-sticky-note {
+  .scoped-sticky-note-slot {
     width: 36px;
     min-width: 36px;
+    flex: 0 0 36px;
+  }
+
+  .scoped-sticky-note {
     height: 40px;
     min-height: 40px;
     grid-template-columns: 1fr;
-    flex: 0 0 36px;
     justify-items: center;
     padding: 0;
   }

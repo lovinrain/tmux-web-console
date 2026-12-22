@@ -3,16 +3,20 @@ import {
   useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type CSSProperties,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import {
   ApiRequestError,
+  appendToNotebook,
   getCommonNotebook,
   getSessionNotebook,
   getWorkspaceNotebook,
@@ -35,7 +39,10 @@ import {
 } from "../icons";
 import { FocusStickyNotesContext } from "./FocusStickyNotesContext";
 import { NoteClips, NoteStorageButton, useNoteStorage } from "./NoteClips";
-import { NOTE_CAPTURE_OPEN, rememberCapturePage, type NoteCaptureDestination, type NoteCaptureTargetUsage } from "../noteCaptures";
+import { NOTE_CAPTURE_OPEN, rememberCapturePage, rememberedCapturePage, type NoteCaptureDestination, type NoteCaptureTargetUsage } from "../noteCaptures";
+import { appendNoteText, removeNoteText } from "../noteText";
+import { useTerminalSelection, type TerminalSelection } from "../terminalSelection";
+import { AddSelectionButton, SelectionNoteToast, type SelectionNoteStatus, type SelectionNotice } from "./SelectionToNote";
 
 export const MAX_SCOPED_NOTE_PAGES = 128;
 export const MAX_SCOPED_NOTE_PAGE_NAME_LENGTH = 80;
@@ -157,6 +164,20 @@ interface OpenNoteEditor {
   sidebarOpen: boolean;
 }
 
+/** Lets a selection go into a note whose window is open and may hold unsaved text. */
+interface NoteEditorHandle {
+  /** Changes a page of the draft and saves it. Returns null when that is not possible. */
+  editPage: (pageId: string, edit: (content: string) => string | null) => ScopedNoteNotebook | null;
+}
+
+/** A selection that was sent to a note, and what is needed to take it back. */
+interface AddedSelection extends SelectionNotice {
+  selection: TerminalSelection;
+  scope: NoteScope;
+  identity: string;
+  pageId?: string;
+}
+
 interface ScopedStickyNotesProps {
   sessionName: string;
   workspaceId?: string | null;
@@ -171,6 +192,7 @@ interface NoteSnapshot {
 }
 
 interface StickyNoteEditorProps {
+  ref?: Ref<NoteEditorHandle>;
   editorKey: string;
   scope: NoteScope;
   scopeName: string;
@@ -495,6 +517,7 @@ function StickyNoteCard({
   pinned,
   onToggle,
   captureUsage,
+  addSelection,
 }: {
   scope: NoteScope;
   snapshot: NoteSnapshot;
@@ -503,6 +526,8 @@ function StickyNoteCard({
   pinned: boolean;
   onToggle: () => void;
   captureUsage?: NoteCaptureTargetUsage;
+  /** Button that adds the terminal's selection, while there is one. */
+  addSelection?: ReactNode;
 }) {
   const label = scope === "common"
     ? "Common"
@@ -531,51 +556,57 @@ function StickyNoteCard({
     ? `Hide ${label.toLowerCase()} note`
     : `${hasNotebook ? "Edit" : "Add"} ${label.toLowerCase()} note`;
 
+  const addButton = disabled ? null : addSelection;
+
   return (
-    <button
-      type="button"
-      className={[
-        "scoped-sticky-note",
-        captureUsage?.endedImages ? "has-storage-warning" : "",
-        scope,
-        hasNotebook ? "has-note" : "empty",
-        snapshot.error ? "error" : "",
-        open ? "window-open" : "",
-        pinned ? "window-pinned" : "",
-      ].filter(Boolean).join(" ")}
-      onClick={onToggle}
-      disabled={disabled}
-      aria-label={actionLabel}
-      aria-description={savedCharactersDescription}
-      aria-expanded={open}
-      title={disabledReason || snapshot.error || (open
-        ? `Hide ${label.toLowerCase()} note`
-        : `${label}: ${notebookPreview(snapshot.notebook)}`)}
-    >
-      <MemoIcon />
-      <span>
-        <strong>{label}</strong>
-        <small>{preview}</small>
-      </span>
-      {windowState && (
-        <em className="scoped-sticky-note-window-state" aria-hidden="true">
-          {windowState}
-        </em>
-      )}
-      <em
-        className="scoped-sticky-note-character-count"
-        aria-hidden="true"
-        title={savedCharactersDescription}
+    <div className={`scoped-sticky-note-slot${addButton ? " has-selection" : ""}`}>
+      <button
+        type="button"
+        className={[
+          "scoped-sticky-note",
+          captureUsage?.endedImages ? "has-storage-warning" : "",
+          scope,
+          hasNotebook ? "has-note" : "empty",
+          snapshot.error ? "error" : "",
+          open ? "window-open" : "",
+          pinned ? "window-pinned" : "",
+        ].filter(Boolean).join(" ")}
+        onClick={onToggle}
+        disabled={disabled}
+        aria-label={actionLabel}
+        aria-description={savedCharactersDescription}
+        aria-expanded={open}
+        title={disabledReason || snapshot.error || (open
+          ? `Hide ${label.toLowerCase()} note`
+          : `${label}: ${notebookPreview(snapshot.notebook)}`)}
       >
-        {savedCharacters === null ? "—" : savedCharacters.toLocaleString("en", {
-          notation: "compact", maximumFractionDigits: 1,
-        })}
-      </em>
-    </button>
+        <MemoIcon />
+        <span>
+          <strong>{label}</strong>
+          <small>{preview}</small>
+        </span>
+        {windowState && (
+          <em className="scoped-sticky-note-window-state" aria-hidden="true">
+            {windowState}
+          </em>
+        )}
+        <em
+          className="scoped-sticky-note-character-count"
+          aria-hidden="true"
+          title={savedCharactersDescription}
+        >
+          {savedCharacters === null ? "—" : savedCharacters.toLocaleString("en", {
+            notation: "compact", maximumFractionDigits: 1,
+          })}
+        </em>
+      </button>
+      {addButton}
+    </div>
   );
 }
 
 function StickyNoteEditor({
+  ref,
   editorKey,
   scope,
   scopeName,
@@ -1173,17 +1204,36 @@ function StickyNoteEditor({
     onSelectedPageChange(nextPage.id);
   }, [commitPageName, onSelectedPageChange, scheduleSave, selectedPageId]);
 
-  const updateSelectedPageContent = useCallback((content: string) => {
+  const updatePageContent = useCallback((pageId: string, content: string) => {
     const current = draftRef.current;
     const next = {
       pages: current.pages.map((page) => (
-        page.id === selectedPageId ? { ...page, content } : page
+        page.id === pageId ? { ...page, content } : page
       )),
     };
     draftRef.current = next;
     setDraft(next);
     scheduleSave(next);
-  }, [scheduleSave, selectedPageId]);
+  }, [scheduleSave]);
+  const updateSelectedPageContent = useCallback((content: string) => {
+    updatePageContent(selectedPageId, content);
+  }, [selectedPageId, updatePageContent]);
+
+  useImperativeHandle(ref, () => ({
+    editPage: (pageId, edit) => {
+      const page = draftRef.current.pages.find((candidate) => candidate.id === pageId);
+      const content = page && !busyRef.current ? edit(page.content) : null;
+      if (!page || content === null) return null;
+      updatePageContent(pageId, content);
+      if (pageId === selectedPageId && content.length > page.content.length) {
+        window.requestAnimationFrame(() => {
+          const textarea = textareaRef.current;
+          if (textarea) textarea.scrollTop = textarea.scrollHeight;
+        });
+      }
+      return draftRef.current;
+    },
+  }), [selectedPageId, updatePageContent]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1565,6 +1615,14 @@ export function ScopedStickyNotes({
   });
   const [openEditors, setOpenEditors] = useState<OpenNoteEditor[]>([]);
   const [activeEditorKey, setActiveEditorKey] = useState<string | null>(null);
+  const editorHandlesRef = useRef(new Map<string, NoteEditorHandle>());
+  const selection = useTerminalSelection();
+  const [addedScopes, setAddedScopes] = useState<{
+    selection: TerminalSelection | null;
+    scopes: Partial<Record<NoteScope, SelectionNoteStatus>>;
+  }>({ selection: null, scopes: {} });
+  const [addedSelection, setAddedSelection] = useState<AddedSelection | null>(null);
+  const dismissAddedSelection = useCallback(() => setAddedSelection(null), []);
   const previousWindowWorkspaceRef = useRef(windowWorkspaceIdentity);
   const previousSessionNameRef = useRef(sessionName);
   const restoredWorkspaceRef = useRef<string | null>(null);
@@ -1715,14 +1773,21 @@ export function ScopedStickyNotes({
     return saved;
   };
 
-  const reloadNote = async (scope: NoteScope, identity: string, signal: AbortSignal) => {
-    const saved = scope === "common" ? await getCommonNotebook(signal)
-      : scope === "workspace" ? await getWorkspaceNotebook(identity, signal) : await getSessionNotebook(identity, signal);
-    if (signal.aborted) return saved;
-    const snapshot = { identity, notebook: saved, loading: false, error: null };
+  const showNote = (scope: NoteScope, identity: string, notebook: ScopedNoteNotebook) => {
+    const snapshot = { identity, notebook, loading: false, error: null };
     if (scope === "common") setCommon(snapshot);
     else if (scope === "workspace") setWorkspace((current) => current.identity === identity ? snapshot : current);
     else setSession((current) => current.identity === identity ? snapshot : current);
+  };
+
+  const readNote = (scope: NoteScope, identity: string, signal?: AbortSignal) => (
+    scope === "common" ? getCommonNotebook(signal)
+      : scope === "workspace" ? getWorkspaceNotebook(identity, signal) : getSessionNotebook(identity, signal)
+  );
+
+  const reloadNote = async (scope: NoteScope, identity: string, signal: AbortSignal) => {
+    const saved = await readNote(scope, identity, signal);
+    if (!signal.aborted) showNote(scope, identity, saved);
     return saved;
   };
 
@@ -1838,12 +1903,12 @@ export function ScopedStickyNotes({
     windowWorkspaceIdentity,
   ]);
 
+  const identityForScope = (scope: NoteScope) => (
+    scope === "common" ? "common" : scope === "workspace" ? workspaceId : sessionName
+  );
+
   const editorForScope = (scope: NoteScope): OpenNoteEditor | undefined => {
-    const identity = scope === "common"
-      ? "common"
-      : scope === "workspace"
-        ? workspaceId
-        : sessionName;
+    const identity = identityForScope(scope);
     if (!identity) return undefined;
     return openEditors.find((editor) => (
       editor.key === noteWindowKey(windowWorkspaceIdentity, scope, identity)
@@ -1873,6 +1938,104 @@ export function ScopedStickyNotes({
   const workspaceEditor = editorForScope("workspace");
   const sessionEditor = editorForScope("session");
 
+  const markAdded = (source: TerminalSelection, scope: NoteScope, status?: SelectionNoteStatus) => {
+    setAddedScopes((current) => ({
+      selection: source,
+      scopes: { ...(current.selection === source ? current.scopes : {}), [scope]: status },
+    }));
+  };
+
+  /** Note that a selection goes to. A pane board shows one session's card but selects in any. */
+  const selectionTarget = (scope: NoteScope, source: TerminalSelection) => {
+    const identity = scope === "session" ? source.session ?? sessionName : identityForScope(scope);
+    const noteName = scope === "session" && identity !== sessionName
+      ? `session note of ${identity}`
+      : `${scope} note`;
+    return { identity, noteName };
+  };
+
+  /** The window that has a note open, with the page it shows. */
+  const openWindow = (scope: NoteScope, identity: string) => {
+    const editor = openEditors.find((candidate) => candidate.scope === scope && candidate.identity === identity);
+    const handle = editor && editorHandlesRef.current.get(editor.key);
+    return handle ? { handle, pageId: editor.selectedPageId } : null;
+  };
+
+  /** Sends the selection to the page that the note shows or last received something on. */
+  const addSelection = async (scope: NoteScope) => {
+    if (!selection) return;
+    const { identity, noteName } = selectionTarget(scope, selection);
+    if (!identity) return;
+    const { text } = selection;
+    markAdded(selection, scope, "adding");
+    try {
+      const opened = openWindow(scope, identity);
+      let pageId = opened?.pageId ?? rememberedCapturePage(scope, identity) ?? undefined;
+      let notebook: ScopedNoteNotebook | null;
+      if (opened) {
+        notebook = opened.handle.editPage(opened.pageId, (content) => appendNoteText(content, text));
+        if (!notebook) throw new Error("This note is busy. Try again in a moment.");
+      } else {
+        const saved = await appendToNotebook(scope, identity, text, pageId).catch((error: unknown) => {
+          // The page can be gone. Then the text goes to the first one.
+          if (!pageId || !(error instanceof ApiRequestError) || error.status !== 400) throw error;
+          return appendToNotebook(scope, identity, text);
+        });
+        ({ notebook, pageId } = saved);
+        showNote(scope, identity, notebook);
+        rememberCapturePage({ scope, target: identity, pageId: saved.pageId });
+      }
+      markAdded(selection, scope, "added");
+      setAddedSelection({
+        scope, identity, noteName, selection, pageId,
+        pageName: notebook.pages.length > 1
+          ? notebook.pages.find((page) => page.id === pageId)?.name
+          : undefined,
+      });
+    } catch (error) {
+      markAdded(selection, scope);
+      setAddedSelection({
+        scope, identity, noteName, selection,
+        error: errorMessage(error, `Unable to add the selection to the ${noteName}.`),
+      });
+    }
+  };
+
+  const undoAddedSelection = async (added: AddedSelection) => {
+    const { scope, identity, pageId, selection: source } = added;
+    const remove = (content: string) => removeNoteText(content, source.text);
+    try {
+      const opened = openWindow(scope, identity);
+      let removed = false;
+      if (opened) {
+        removed = Boolean(pageId && opened.handle.editPage(pageId, remove));
+      } else {
+        const notebook = await readNote(scope, identity);
+        const pages = notebook.pages.map((page) => {
+          const content = page.id === pageId ? remove(page.content) : null;
+          removed ||= content !== null;
+          return content === null ? page : { ...page, content };
+        });
+        if (removed) await saveNote(scope, identity, { ...notebook, pages });
+      }
+      if (!removed) throw new Error("The text was changed in the note. Open the note to remove it.");
+      markAdded(source, scope);
+      setAddedSelection(null);
+    } catch (error) {
+      setAddedSelection({ ...added, error: errorMessage(error, "Unable to take the text out of the note.") });
+    }
+  };
+
+  const addSelectionButton = (scope: NoteScope) => selection && (
+    <AddSelectionButton
+      scope={scope}
+      noteName={selectionTarget(scope, selection).noteName}
+      text={selection.text}
+      status={addedScopes.selection === selection ? addedScopes.scopes[scope] : undefined}
+      onAdd={() => void addSelection(scope)}
+    />
+  );
+
   useEffect(() => {
     const handle = (event: Event) => {
       const destination = (event as CustomEvent<NoteCaptureDestination>).detail;
@@ -1898,6 +2061,7 @@ export function ScopedStickyNotes({
         <StickyNoteCard
           scope="common"
           snapshot={common}
+          addSelection={addSelectionButton("common")}
           captureUsage={noteStorage.storage?.summary.targets[JSON.stringify(["common", "common"])]}
           open={Boolean(commonEditor)}
           pinned={commonEditor?.pinned ?? false}
@@ -1908,6 +2072,7 @@ export function ScopedStickyNotes({
         <StickyNoteCard
           scope="workspace"
           snapshot={currentWorkspace}
+          addSelection={addSelectionButton("workspace")}
           captureUsage={noteStorage.storage?.summary.targets[JSON.stringify(["workspace", workspaceId])]}
           disabledReason={workspaceId ? undefined : "Save workspace first"}
           open={Boolean(workspaceEditor)}
@@ -1919,6 +2084,7 @@ export function ScopedStickyNotes({
         <StickyNoteCard
           scope="session"
           snapshot={currentSession}
+          addSelection={addSelectionButton("session")}
           captureUsage={noteStorage.storage?.summary.targets[JSON.stringify(["session", sessionName])]}
           open={Boolean(sessionEditor)}
           pinned={sessionEditor?.pinned ?? false}
@@ -1933,9 +2099,26 @@ export function ScopedStickyNotes({
   return (
     <>
       {desktop && focusNotesHost ? createPortal(cards, focusNotesHost) : cards}
+      {addedSelection && (
+        <SelectionNoteToast
+          notice={addedSelection}
+          onOpen={desktop && addedSelection.pageId && addedSelection.identity === identityForScope(addedSelection.scope)
+            ? () => {
+              openEditor(addedSelection.scope, false, addedSelection.pageId);
+              setAddedSelection(null);
+            }
+            : undefined}
+          onUndo={addedSelection.pageId ? () => void undoAddedSelection(addedSelection) : undefined}
+          onDismiss={dismissAddedSelection}
+        />
+      )}
       {desktop && openEditors.map((editor) => (
         <StickyNoteEditor
           key={editor.key}
+          ref={(handle) => {
+            if (handle) editorHandlesRef.current.set(editor.key, handle);
+            else editorHandlesRef.current.delete(editor.key);
+          }}
           editorKey={editor.key}
           scope={editor.scope}
           scopeName={editor.scopeName}

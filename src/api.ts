@@ -1675,6 +1675,28 @@ export async function replaceSessionNotebook(
   ));
 }
 
+/**
+ * Adds text at the end of a page, the first one by default. The server does this
+ * in one step, so it never overwrites what someone else saved.
+ */
+export async function appendToNotebook(
+  scope: "common" | "workspace" | "session",
+  identity: string,
+  text: string,
+  pageId?: string,
+): Promise<{ notebook: ScopedNoteNotebook; pageId: string }> {
+  const path = scope === "common"
+    ? "/api/common-note"
+    : scope === "workspace" ? workspaceNotePath(identity) : sessionNotePath(identity);
+  const result = await jsonRequest<ScopedNoteResponse & { pageId?: string }>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, ...(pageId ? { pageId } : {}) }),
+  });
+  const notebook = notebookFromResponse(result);
+  return { notebook, pageId: result.pageId ?? notebook.pages[0].id };
+}
+
 export async function listWorkspaces(signal?: AbortSignal): Promise<SavedWorkspace[]> {
   const result = await jsonRequest<{ workspaces: SavedWorkspace[] }>(
     "/api/workspaces",

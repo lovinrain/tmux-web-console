@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiRequestError,
+  appendToNotebook,
   getCommonNote,
   getCommonNotebook,
   getSessionNote,
@@ -18,7 +19,8 @@ import {
 } from "../api";
 import { renderWithTheme } from "../test-utils";
 import { FocusStickyNotesContext } from "./FocusStickyNotesContext";
-import { getNoteCaptureStorage, listNoteCaptures, openCapturedNote } from "../noteCaptures";
+import { getNoteCaptureStorage, listNoteCaptures, openCapturedNote, rememberCapturePage } from "../noteCaptures";
+import { publishTerminalSelection } from "../terminalSelection";
 import {
   DEFAULT_SCOPED_NOTE_WINDOW_HEIGHT,
   DEFAULT_SCOPED_NOTE_WINDOW_WIDTH,
@@ -31,6 +33,7 @@ import {
 
 vi.mock("../api", async (importOriginal) => ({
   ApiRequestError: (await importOriginal<typeof import("../api")>()).ApiRequestError,
+  appendToNotebook: vi.fn(),
   getCommonNote: vi.fn(),
   getCommonNotebook: vi.fn(),
   getSessionNote: vi.fn(),
@@ -1168,5 +1171,114 @@ describe("ScopedStickyNotes", () => {
 
     expect(screen.queryByRole("dialog", { name: "Common" })).not.toBeInTheDocument();
     expect(document.body.style.overflow).toBe("");
+  });
+});
+
+describe("adding a terminal selection", () => {
+  const terminal = {};
+  const select = (text: string, session = "agent-one") => (
+    act(() => publishTerminalSelection(terminal, text, session))
+  );
+  const addButton = (note: string) => screen.queryByRole("button", { name: `Add selection to ${note}` });
+  const addedButton = (note: string) => screen.findByRole("button", { name: `Selection added to ${note}` });
+  const message = () => document.querySelector<HTMLElement>(".selection-note-toast");
+
+  beforeEach(() => {
+    vi.mocked(appendToNotebook).mockImplementation(async (_scope, _identity, text) => ({
+      notebook: notebook(`Session handoff\n\n${text}`), pageId: "main",
+    }));
+  });
+  afterEach(() => select(""));
+
+  it("offers it on every note, adds it once, and takes it back", async () => {
+    await renderLoadedNotes();
+    expect(addButton("session note")).toBeNull();
+    select("clean text");
+    expect(addButton("common note")).toBeVisible();
+    expect(addButton("workspace note")).toBeVisible();
+
+    fireEvent.click(addButton("session note")!);
+    const added = await addedButton("session note");
+    fireEvent.click(added);
+    expect(appendToNotebook).toHaveBeenCalledExactlyOnceWith("session", "agent-one", "clean text", undefined);
+    expect(screen.getByRole("button", { name: "Edit session note" })).toHaveTextContent("27");
+    expect(addButton("common note")).toBeVisible();
+    expect(message()).toHaveTextContent("Added to session note");
+
+    vi.mocked(getSessionNote).mockResolvedValue("Session handoff\n\nclean text");
+    fireEvent.click(within(message()!).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(addButton("session note")).toBeVisible());
+    expect(replaceSessionNotebook).toHaveBeenCalledExactlyOnceWith("agent-one", notebook("Session handoff"));
+    expect(message()).toBeNull();
+
+    fireEvent.click(addButton("common note")!);
+    await addedButton("common note");
+    select("other text");
+    expect(addButton("common note")).toBeVisible();
+    select("");
+    expect(addButton("common note")).toBeNull();
+  });
+
+  it("uses the page shown last, or the first page when that one is gone", async () => {
+    const pages = [...notebook("Plan").pages, { id: "next", name: "Findings", content: "clean text" }];
+    rememberCapturePage({ scope: "workspace", target: "workspace-one", pageId: "next" });
+    vi.mocked(appendToNotebook)
+      .mockResolvedValueOnce({ notebook: { pages }, pageId: "next" })
+      .mockRejectedValueOnce(new ApiRequestError("pageId does not name a notebook page", 400));
+    await renderLoadedNotes();
+    select("clean text");
+    fireEvent.click(addButton("workspace note")!);
+    await addedButton("workspace note");
+    expect(message()).toHaveTextContent("Added to workspace note · Findings");
+
+    select("more text");
+    fireEvent.click(addButton("workspace note")!);
+    await addedButton("workspace note");
+    expect(vi.mocked(appendToNotebook).mock.calls.map((call) => call.slice(2))).toEqual([
+      ["clean text", "next"], ["more text", "next"], ["more text"],
+    ]);
+  });
+
+  it("says why it failed and lets the user try again", async () => {
+    vi.mocked(appendToNotebook).mockRejectedValueOnce(new ApiRequestError("Storage is offline", 503));
+    await renderLoadedNotes({ workspaceId: null, workspaceName: null });
+    select("clean text");
+    expect(addButton("workspace note")).toBeNull();
+    fireEvent.click(addButton("common note")!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Storage is offline");
+    expect(within(message()!).queryByRole("button", { name: "Undo" })).toBeNull();
+
+    fireEvent.click(addButton("common note")!);
+    await addedButton("common note");
+    expect(appendToNotebook).toHaveBeenCalledTimes(2);
+    expect(message()).toHaveTextContent("Added to common note");
+  });
+
+  it("adds it to an open note without losing unsaved typing", async () => {
+    await renderLoadedNotes();
+    fireEvent.click(screen.getByRole("button", { name: "Edit session note" }));
+    const note = within(screen.getByRole("dialog", { name: "agent-one" })).getByRole("textbox", { name: "Note" });
+    fireEvent.change(note, { target: { value: "Typed just now" } });
+    select("clean text");
+    fireEvent.click(addButton("session note")!);
+    expect(note).toHaveValue("Typed just now\n\nclean text");
+    expect(appendToNotebook).not.toHaveBeenCalled();
+    await waitFor(() => expect(replaceSessionNotebook)
+      .toHaveBeenLastCalledWith("agent-one", notebook("Typed just now\n\nclean text")));
+
+    fireEvent.click(within(message()!).getByRole("button", { name: "Undo" }));
+    expect(note).toHaveValue("Typed just now");
+  });
+
+  it("sends text from another pane to the note of that pane's session", async () => {
+    await renderLoadedNotes();
+    select("clean text", "agent-two");
+    expect(addButton("session note")).toBeNull();
+    fireEvent.click(addButton("session note of agent-two")!);
+    await addedButton("session note of agent-two");
+    expect(appendToNotebook).toHaveBeenCalledExactlyOnceWith("session", "agent-two", "clean text", undefined);
+    expect(screen.getByRole("button", { name: "Edit session note" })).toHaveTextContent("15");
+    expect(message()).toHaveTextContent("Added to session note of agent-two");
+    expect(within(message()!).queryByRole("button", { name: "Open note" })).toBeNull();
   });
 });

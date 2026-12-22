@@ -70,6 +70,10 @@ Browse and preview project files without leaving the session.
 Keep your plan and handoff notes next to the terminal, with named pages and
 separate scopes.
 
+Select terminal text and click **＋** on a note to add it there. Line wraps,
+borders, and other decoration of Claude, Codex, Copilot, Grok, and the other
+supported agents are removed.
+
 Use **Capture** to crop terminal screenshots into any note, save selected text,
 or keep both. Notes also accept pasted images and offer local OCR. Storage
 warnings and automatic image expiry keep old captures bounded; images from

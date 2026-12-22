@@ -27,6 +27,59 @@ the host's optional `tesseract-ocr` package and English language data (`eng`).
 No image or text is sent to an external OCR provider. OCR is limited to one job
 at a time and 20 seconds per job.
 
+## Add selected text to a note
+
+Select text in the terminal, and a **＋** button appears on each note card. Click
+one to add the text to that note. The button turns into a check mark, and a
+message offers **Open note** and **Undo**.
+
+- When an agent uses the mouse itself, turn on **Copy** before you select.
+  `Ctrl+Shift+C` switches it too, also in Focus, where **Notes** shows the cards.
+- The text goes to the end of the page last used in that note. If the note is
+  open, the text goes into the page you see, and unsaved typing stays.
+- On a pane board, the Session button adds to the note of the session that the
+  text came from. It names that session if the card belongs to another one.
+- A temporary workspace has no Workspace note, so that card has no button.
+- **Undo** leaves the note alone if the added text was edited in the meantime.
+
+### What is cleaned
+
+Coding agents wrap their own answers and draw around them. Muxdeck joins the
+wrapped lines again and leaves out margins, bars, frames, scrollbars, clocks,
+copy buttons, timing lines, and panels beside the conversation. Bullets become
+`-`, quotes `>`, and tables Markdown tables. Code keeps its lines and its
+indentation. Shells and other programs keep their lines too; only trailing
+spaces and shared indentation go.
+
+**＋ Text** starts with the same clean text. Copying with Ctrl+C or Cmd+C still
+gives the text as it is on the screen.
+
+A terminal does not record where an agent wrapped a line, so Muxdeck compares
+each row with the width that the agent uses. These widths were measured with the
+versions below. A later version that draws its answers differently can leave
+extra marks or line breaks until `src/terminalSelectionText.ts` follows it.
+
+| Agent | Version | Measured on |
+| --- | --- | --- |
+| Claude Code | 2.1.355 | the program |
+| Codex | 0.179.0 | the program |
+| GitHub Copilot | 1.0.129 | the program |
+| Grok | 1.0.116 | the program |
+| OpenCode | 2.5.1 | the program |
+| Pi | 1.6.1 | the program |
+| OMP | 19.8.3 | the program |
+| DSH TUI | 0.16.1 | its drawing components and saved screens |
+| Antigravity | 1.6.1 | live screens |
+| Cursor | 2026.10.22 | saved screens |
+
+Some things cannot be known from the screen:
+
+- A line that ends right at the edge can look wrapped, and a wrapped list of long
+  file paths can look like separate lines. No characters are lost either way.
+- Copilot hides the address of a link, and DSH TUI hides its text.
+- A tmux window that is split into several panes is one screen to the browser.
+  Select inside one pane, not across the divider.
+
 ## Storage and retention
 
 - Default image quota: **256 MiB**, with **8 MiB** and **12 megapixels** per image.

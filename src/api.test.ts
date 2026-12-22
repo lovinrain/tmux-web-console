@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BASE_PATH,
   ApiRequestError,
+  appendToNotebook,
   createQueuedMessage,
   copySession,
   recordSessionView,
@@ -1502,6 +1503,28 @@ describe("saved workspace API", () => {
     for (const call of fetchMock.mock.calls.slice(3)) {
       expect(JSON.parse(call[1].body)).toEqual({ notebook, expectedRevision: revision });
     }
+  });
+
+  it("adds text to a notebook page in one request, without a revision", async () => {
+    const notebook = { pages: [
+      { id: "main", name: "Page 1", content: "First" },
+      { id: "next", name: "Next", content: "Second\n\nadded" },
+    ] };
+    const revision = "a".repeat(64);
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({
+      note: "First", notebook, revision, pageId: "next",
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(appendToNotebook("common", "common", "added", "next"))
+      .resolves.toEqual({ notebook: { ...notebook, revision }, pageId: "next" });
+    await appendToNotebook("workspace", "workspace/id", "added");
+    await appendToNotebook("session", "agent/name", "added");
+    expect(fetchMock.mock.calls.map(([url, options]) => [url, options.method, JSON.parse(options.body)])).toEqual([
+      [`${BASE_PATH}/api/common-note`, "POST", { text: "added", pageId: "next" }],
+      [`${BASE_PATH}/api/workspaces/workspace%2Fid/note`, "POST", { text: "added" }],
+      [`${BASE_PATH}/api/sessions/agent%2Fname/note`, "POST", { text: "added" }],
+    ]);
   });
 
   it("keeps notebook revision protection after a conflict and never retries a replacement", async () => {
