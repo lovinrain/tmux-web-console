@@ -15,7 +15,7 @@ on:
       macos:
         description: macOS host for the WebKit menu test and universal build
         type: choice
-        default: macos-15
+        default: macos-26
         options: [macos-15, macos-26, macos-15-intel]
 
 permissions:
@@ -24,7 +24,7 @@ permissions:
 jobs:
   macos:
     name: Universal macOS app
-    runs-on: ${{ inputs.macos || 'macos-15' }}
+    runs-on: ${{ inputs.macos || 'macos-26' }}
     timeout-minutes: 10
     steps:
       - name: Check out repository
@@ -45,6 +45,17 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
+      # Homebrew no longer provides Intel bottles for tmux and its dependencies.
+      - name: Get a prebuilt tmux for Intel
+        if: runner.arch == 'X64'
+        id: intel-tmux
+        uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          micromamba-version: 2.10.0-1
+          environment-name: test-tmux
+          create-args: tmux
+          init-shell: none
+          generate-run-shell: false
       - name: Stage Muxdeck and tmux for the native menu test
         run: |
           set -euo pipefail
@@ -52,7 +63,11 @@ jobs:
           mkdir "$web"
           cp -R src package.json package-lock.json index.html tsconfig.json vite.config.ts "$web/"
           cp -R tmux_console muxpilot pyproject.toml README.md "$web/"
-          command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            echo "${{ steps.intel-tmux.outputs.environment-path }}/bin" >> "$GITHUB_PATH"
+          else
+            command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux
+          fi
           cd "$web"
           python3 -m pip install -e .
           npm ci
@@ -61,6 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/muxdeck-smoke"
+          tmux -V
           smoke_app="$RUNNER_TEMP/MuxdeckSmoke.app"
           ditto "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$smoke_app"
           plutil -replace MuxdeckServerURL -string 'http://127.0.0.1:57483/mux/' "$smoke_app/Contents/Info.plist"
