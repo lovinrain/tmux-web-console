@@ -51,7 +51,7 @@ const liveTerminalState = vi.hoisted(() => ({
   onHistoryNavigation: null as null | ((
     action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
   ) => void),
-  onHistoryInput: null as null | ((text: string) => boolean),
+  onHistoryInput: null as null | ((text: string, continuing: boolean) => boolean),
 }));
 
 vi.mock("../api", () => ({
@@ -113,7 +113,7 @@ vi.mock("./LiveTerminal", async () => {
         onHistoryNavigation?: (
           action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
         ) => void;
-        onHistoryInput?: (text: string) => boolean;
+        onHistoryInput?: (text: string, continuing: boolean) => boolean;
       },
       ref,
     ) {
@@ -1334,7 +1334,7 @@ describe("ConsoleScreen session identity", () => {
     expect(liveTerminalHandle.send.mock.calls).toEqual([["\x1b[1;5F"]]);
   });
 
-  it("stages text typed into tmux history without resizing the terminal", async () => {
+  it("stages text typed into tmux history without resizing the terminal", () => {
     const onBarVisibilityChange = vi.fn();
     const bars = { sessionTabs: true, stagedInput: true, shortcuts: true };
     const snapshot = session();
@@ -1343,41 +1343,43 @@ describe("ConsoleScreen session identity", () => {
       onBarVisibilityChange={onBarVisibilityChange} />;
     const view = renderWithTheme(screenWith(bars));
     act(() => liveTerminalState.onStateChange?.("live"));
-    const type = (text: string) => act(() => { expect(liveTerminalState.onHistoryInput?.(text)).toBe(true); });
+    // The focus has to move at once, or the next letter is added out of order.
+    const type = (text: string, continuing: boolean, target: () => HTMLElement | null) => act(() => {
+      expect(liveTerminalState.onHistoryInput?.(text, continuing)).toBe(true);
+      expect(target()).toHaveFocus();
+    });
     const floating = () => screen.queryByRole("textbox", { name: "Floating staged input" });
 
-    type("fix");
+    type("fix", false, () => screen.getByRole("textbox", { name: "Staged input" }));
     expect(screen.getByRole("textbox", { name: "Staged input" })).toHaveValue("fix");
-    expect(screen.getByRole("textbox", { name: "Staged input" })).toHaveFocus();
     expect(floating()).not.toBeInTheDocument();
 
     // Showing the hidden composer would shrink the terminal under the reader.
     view.rerender(<ThemeProvider>{screenWith({ ...bars, stagedInput: false })}</ThemeProvider>);
-    type(" the");
-    await waitFor(() => expect(floating()).toHaveFocus());
+    type(" the", true, floating);
     expect(floating()).toHaveValue("fix the");
     fireEvent.click(screen.getByRole("button", { name: "Close floating staged input" }));
 
     view.rerender(<ThemeProvider>{screenWith(bars)}</ThemeProvider>);
     fireEvent.click(screen.getByRole("button", { name: "Enter desktop terminal focus" }));
-    type(" tests");
-    await waitFor(() => expect(floating()).toHaveFocus());
+    type(" tests", true, floating);
     expect(floating()).toHaveValue("fix the tests");
     expect(screen.getByRole("main")).toHaveAttribute("data-desktop-focus", "true");
     expect(onBarVisibilityChange).not.toHaveBeenCalled();
   });
 
-  it("opens the phone's Input view for text typed into tmux history", async () => {
+  it("opens the phone's Input view for text typed into tmux history", () => {
     vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
       matches: query.startsWith("(max-width: 640px)"),
       addEventListener: vi.fn(), removeEventListener: vi.fn(),
     })));
     renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={session()} onBack={vi.fn()} />);
     act(() => liveTerminalState.onStateChange?.("live"));
-    act(() => { expect(liveTerminalState.onHistoryInput?.("fix it")).toBe(true); });
-    const draft = screen.getByRole("textbox", { name: "Staged input" });
-    expect(draft).toHaveValue("fix it");
-    await waitFor(() => expect(draft).toHaveFocus());
+    act(() => {
+      expect(liveTerminalState.onHistoryInput?.("fix it", false)).toBe(true);
+      expect(screen.getByRole("textbox", { name: "Staged input" })).toHaveFocus();
+    });
+    expect(screen.getByRole("textbox", { name: "Staged input" })).toHaveValue("fix it");
     expect(screen.getByRole("main")).toHaveAttribute("data-mobile-focus", "input");
   });
 

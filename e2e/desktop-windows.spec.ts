@@ -260,6 +260,55 @@ test("native Control Window in a saved workspace works without a popup or opener
   expect(sockets).toEqual([]);
 });
 
+test("typing over scrolled-back output in a paired window continues the Control Window's draft", async ({ page, context }) => {
+  const target = `=${alpha}:`;
+  const run = (...args: string[]) => execFileSync("tmux", [...tmux, ...args], { encoding: "utf8" }).trim();
+  const view = () => run("display-message", "-p", "-t", target, "#{pane_mode}:#{scroll_position}");
+  run("send-keys", "-t", target, "seq 200", "Enter");
+  const control = await context.newPage();
+  await connectNativePair(page, control);
+  const href = `/mux/session/${alpha}?tab=${alpha}&tab=${beta}`;
+  await page.goto(href);
+  await control.goto(href);
+  await expect(control.locator(".connection-badge")).toContainText("Live");
+  await expect(composer(page)).toHaveCount(0);
+
+  const scrollBack = async () => {
+    await page.bringToFront();
+    await page.locator(".terminal-host").first().click();
+    await page.keyboard.press("Control+Shift+KeyU");
+    await expect.poll(view).toMatch(/^copy-mode:[1-9]/);
+  };
+  await scrollBack();
+  const reading = view();
+  await page.keyboard.type("echo typed-while-reading", { delay: 40 });
+  // The terminal window has no staged input of its own, so it opens the
+  // floating one, and the separate Control Window shows the same draft.
+  const floating = page.getByRole("textbox", { name: "Floating staged input", exact: true });
+  await expect(floating).toHaveValue("echo typed-while-reading");
+  await expect(floating).toBeFocused();
+  await expect(composer(control)).toHaveValue("echo typed-while-reading");
+  expect(view()).toBe(reading);
+
+  const send = control.getByRole("button", { name: "Send + Enter", exact: true });
+  await control.bringToFront();
+  await send.click();
+  const output = () => run("capture-pane", "-p", "-t", target);
+  await expect.poll(output).toMatch(/^typed-while-reading$/m);
+  await expect.poll(view).toBe(":");
+  await expect(composer(control)).toHaveValue("");
+
+  // A tmux prompt left open in the terminal window does not block its controls.
+  await page.getByRole("button", { name: "Close floating staged input" }).click();
+  await scrollBack();
+  run("command-prompt", "-b", "-t", run("list-clients", "-t", target, "-F", "#{client_name}"), "-p", "left-open");
+  await expect(page.locator(".xterm-rows")).toContainText("left-open");
+  await control.bringToFront();
+  await composer(control).fill("echo past-the-prompt");
+  await send.click();
+  await expect.poll(output).toMatch(/^past-the-prompt$/m);
+});
+
 test("the Navigator keeps grouped tabs in the original tree on wide windows with older Mac apps", async ({ page }) => {
   const search = searchWithWorkspaceState("", [alpha, beta, gamma], [
     { id: "review", name: "Review", color: "cyan", tabs: [alpha, beta], collapsed: false },

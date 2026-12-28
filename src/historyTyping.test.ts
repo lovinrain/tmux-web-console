@@ -35,7 +35,7 @@ describe("typed text and keys", () => {
 
 describe("HistoryTyping", () => {
   type Done = (inHistory: boolean | undefined) => void;
-  const setup = (stage = vi.fn((_text: string) => true)) => {
+  const setup = (stage = vi.fn((_text: string, _continuing: boolean) => true)) => {
     const requests: Array<{ action: string; done: Done }> = [];
     const send = vi.fn((_data: string) => {});
     const typing = new HistoryTyping({ request: (action, done) => requests.push({ action, done }), stage, send });
@@ -44,11 +44,11 @@ describe("HistoryTyping", () => {
     };
     const sent = () => send.mock.calls.map(([data]) => data);
     const staged = () => stage.mock.calls.map(([text]) => text);
-    return { typing, type, requests, sent, staged };
+    return { typing, type, requests, sent, staged, stage };
   };
 
   it("stages everything typed before the server confirms history", () => {
-    const { typing, type, requests, sent, staged } = setup();
+    const { typing, type, requests, sent, staged, stage } = setup();
     typing.setInHistory(true);
     type("f", "i", "x", " ", "i", "t");
     expect(requests.map(({ action }) => action)).toEqual(["settle"]);
@@ -60,7 +60,14 @@ describe("HistoryTyping", () => {
     // The keyboard focus could not move, so a space now continues the text.
     type(" ");
     requests[1].done(true);
-    expect(staged()).toEqual(["fix it", " "]);
+    expect(stage.mock.calls).toEqual([["fix it", false], [" ", true]]);
+
+    // Another visit to history starts over.
+    typing.setInHistory(false);
+    typing.setInHistory(true);
+    type("next");
+    requests[2].done(true);
+    expect(stage.mock.lastCall).toEqual(["next", false]);
   });
 
   it("sends the text on, in order, when the pane turns out to be live", () => {

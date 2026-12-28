@@ -43,8 +43,12 @@ export function draftFromInput(input: readonly string[]): { text: string; keys: 
 interface HistoryTypingOptions {
   /** Ask the server. `inHistory` is undefined if it could not tell. */
   request: (action: "settle" | "exit", done: (inHistory: boolean | undefined) => void) => void;
-  /** Add text to the staged draft. Returns false if the draft cannot take it. */
-  stage: (text: string) => boolean;
+  /**
+   * Add text to the staged draft, and move the keyboard focus there before
+   * returning. `continuing` means earlier text of this visit is already there.
+   * Returns false if the draft cannot take it.
+   */
+  stage: (text: string, continuing: boolean) => boolean;
   /** Send input to the terminal as usual. */
   send: (data: string) => void;
 }
@@ -90,7 +94,7 @@ export class HistoryTyping {
       return;
     }
     const { text, keys } = draftFromInput(this.held ?? []);
-    if (text && !this.options.stage(text)) {
+    if (text && !this.options.stage(text, this.staged)) {
       // Nothing can hold the text, so return to the live terminal and type it.
       this.options.request("exit", () => this.release());
       return;

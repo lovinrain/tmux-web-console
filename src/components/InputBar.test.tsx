@@ -993,10 +993,10 @@ describe("InputBar", () => {
     render(<InputBar {...props} ref={ref} />);
     const textarea = screen.getByRole("textbox", { name: "Staged input" });
 
-    act(() => { expect(ref.current?.appendTyping("fix")).toBe(true); });
+    act(() => { expect(ref.current?.appendTyping("fix", false)).toBe(true); });
     expect(textarea).toHaveValue("earlier draft\nfix");
     expect(textarea).toHaveFocus();
-    act(() => { ref.current?.appendTyping(" the"); });
+    act(() => { ref.current?.appendTyping(" the", true); });
     expect(textarea).toHaveValue("earlier draft\nfix the");
 
     fireEvent.input(textarea, { target: { value: "earlier draft\nfix the tests" } });

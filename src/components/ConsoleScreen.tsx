@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { renderInControlWindow } from "../desktopControlWindow";
 import type { DesktopWindow } from "../desktopWindow";
 import { useNativeControls } from "../useNativeControls";
@@ -1490,19 +1491,28 @@ export function ConsoleScreen({
 
   const composerVisible = controlsOnly || Boolean(controlPanel)
     || (!controlsMoved && !mobileTerminalFocusActive && (visibleBars.stagedInput || mobileInputVisible));
-  const stageHistoryInput = useCallback((text: string) => {
-    if (!inputBarRef.current?.appendTyping(text)) return false;
+  const stageHistoryInput = useCallback((text: string, continuing: boolean) => {
+    // The next key press has to find the keyboard focus in the draft already.
+    // One in between would be held again and added after later letters.
+    let staged = false;
+    flushSync(() => { staged = inputBarRef.current?.appendTyping(text, continuing) ?? false; });
+    if (!staged) return false;
     // Phones show it only in their Input view, and desktop Focus hides it.
     const composerShown = mobileLayout ? mobileInputVisible : composerVisible && !desktopTerminalFocus;
-    // Revealing a hidden composer would resize the terminal and move the text
-    // being read, so use the floating input where there is one.
     if (composerShown && !floatingInputPanelState.open) return true;
-    // A separate Control Window mirrors the draft, so nothing needs revealing.
-    if (!floatingInputRef.current?.open() && !composerShown && !controlsMoved) revealAndFocusComposer();
+    // Revealing a hidden composer would resize the terminal and move the text
+    // being read, so use the floating input where there is one. A separate
+    // Control Window mirrors the draft, so nothing needs revealing there.
+    if (floatingInputRef.current?.open() || composerShown || controlsMoved) return true;
+    flushSync(() => {
+      setMobileMode("input");
+      showComposer();
+    });
+    inputBarRef.current?.focus();
     return true;
   }, [
-    composerVisible, controlsMoved, desktopTerminalFocus, floatingInputPanelState.open, mobileInputVisible, mobileLayout,
-    revealAndFocusComposer,
+    composerVisible, controlsMoved, desktopTerminalFocus, floatingInputPanelState.open, mobileInputVisible,
+    mobileLayout, setMobileMode, showComposer,
   ]);
 
   const selectMobileFocus = useCallback((focus: "overview" | MobileConsoleMode) => {

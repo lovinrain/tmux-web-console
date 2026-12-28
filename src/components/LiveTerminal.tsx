@@ -82,9 +82,10 @@ interface LiveTerminalProps {
   ) => void;
   /**
    * Takes text typed while the pane shows tmux history, which would otherwise
-   * run copy-mode commands. Returns false if it has nowhere to put the text.
+   * run copy-mode commands. The keyboard focus has to move before it returns.
+   * Returns false if it has nowhere to put the text.
    */
-  onHistoryInput?: (text: string) => boolean;
+  onHistoryInput?: (text: string, continuing: boolean) => boolean;
   /** Receives the selected text, cleaned for a note. */
   onSelectionChange?: (text: string) => void;
 }
@@ -854,8 +855,8 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
           });
           if (!sent) done(undefined);
         },
-        stage: (text) => {
-          if (!historyInputRef.current?.(text)) return false;
+        stage: (text, continuing) => {
+          if (!historyInputRef.current?.(text, continuing)) return false;
           // The draft has the keyboard now, so xterm misses this key's release
           // and would ignore text dictated into the terminal later. Releasing
           // Shift clears that state without taking the focus back.

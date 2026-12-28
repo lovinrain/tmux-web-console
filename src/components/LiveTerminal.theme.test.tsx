@@ -1128,7 +1128,7 @@ describe("LiveTerminal themes", () => {
 
   it("stages text typed into tmux history and sends other input to the terminal", () => {
     const ref = createRef<LiveTerminalHandle>();
-    const onHistoryInput = vi.fn((_text: string) => true);
+    const onHistoryInput = vi.fn((_text: string, _continuing: boolean) => true);
     const onHistoryNavigation = vi.fn();
     render(<LiveTerminal ref={ref} session="agent" ignoreSize={false} theme="dark" {...callbacks}
       onHistoryNavigation={onHistoryNavigation} onHistoryInput={onHistoryInput} />);
@@ -1152,7 +1152,7 @@ describe("LiveTerminal themes", () => {
     terminal.emitData("o");
     expect(sent()).toEqual([settle]);
     reply({ type: "historyAck", action: "settle", inHistory: true });
-    expect(onHistoryInput.mock.calls).toEqual([["go"]]);
+    expect(onHistoryInput.mock.calls).toEqual([["go", false]]);
     expect(onHistoryNavigation).toHaveBeenCalledOnce();
 
     // A send leaves history, so the next key goes straight to the terminal.
@@ -1184,7 +1184,7 @@ describe("LiveTerminal themes", () => {
     reply({ type: "historyAck", action: "settle", inHistory: true });
     terminal.emitData("c");
     reply({ type: "historyAck", action: "settle", inHistory: true });
-    expect(onHistoryInput).toHaveBeenLastCalledWith("c");
+    expect(onHistoryInput).toHaveBeenLastCalledWith("c", false);
   });
 
   it("checks for a frozen view after resizing a pane that shows tmux history", () => {

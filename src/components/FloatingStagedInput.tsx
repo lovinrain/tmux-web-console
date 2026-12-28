@@ -10,7 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { CloseIcon, ExpandIcon, KeyboardIcon, PinIcon, TrashIcon } from "../icons";
 import { MAX_DRAFT_LENGTH } from "./InputBar";
 
@@ -50,7 +50,7 @@ export interface FloatingStagedInputPanelState {
 }
 
 export interface FloatingStagedInputHandle {
-  /** Opens and focuses the panel. Returns false where it cannot be shown. */
+  /** Opens and focuses the panel at once. Returns false where it cannot be shown. */
   open: () => boolean;
   close: () => void;
   toggle: () => void;
@@ -281,11 +281,6 @@ export const FloatingStagedInput = forwardRef<
     updatePanel((current) => ({ ...current, open: false, pinned: false }));
   }, [updatePanel]);
 
-  const openPanel = useCallback(() => {
-    focusAfterOpenRef.current = true;
-    updatePanel((current) => ({ ...current, open: true }));
-  }, [updatePanel]);
-
   const togglePanel = useCallback(() => {
     updatePanel((current) => {
       if (current.open) {
@@ -300,12 +295,15 @@ export const FloatingStagedInput = forwardRef<
   useImperativeHandle(ref, () => ({
     open: () => {
       if (!active || !desktop) return false;
-      openPanel();
+      flushSync(() => updatePanel((current) => ({ ...current, open: true })));
+      const textarea = textareaRef.current;
+      textarea?.focus();
+      textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
       return true;
     },
     close: closePanel,
     toggle: togglePanel,
-  }), [active, closePanel, desktop, openPanel, togglePanel]);
+  }), [active, closePanel, desktop, togglePanel, updatePanel]);
 
   useEffect(() => {
     onPanelStateChange?.({ open: panel.open, pinned: panel.pinned });

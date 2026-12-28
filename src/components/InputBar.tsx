@@ -111,7 +111,7 @@ export interface InputBarHandle {
   loadDraft: (text: string, source?: MemoDraftSource) => boolean;
   insertText: (text: string) => boolean;
   /** Adds text typed in the terminal while it was scrolled back. */
-  appendTyping: (text: string) => boolean;
+  appendTyping: (text: string, continuing: boolean) => boolean;
   replaceDraft: (text: string) => boolean;
   getDraft: () => string;
   focus: () => void;
@@ -449,7 +449,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   useImperativeHandle(ref, () => ({
     loadDraft: (text, source) => composerRef.current?.loadDraft(text, source) ?? false,
     insertText: (text) => composerRef.current?.insertText(text) ?? false,
-    appendTyping: (text) => composerRef.current?.appendTyping(text) ?? false,
+    appendTyping: (text, continuing) => composerRef.current?.appendTyping(text, continuing) ?? false,
     replaceDraft: (text) => composerRef.current?.replaceDraft(text) ?? false,
     getDraft: () => composerRef.current?.getDraft() ?? "",
     focus: () => composerRef.current?.focus(),
@@ -611,13 +611,13 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     return true;
   };
 
-  const appendTyping = (text: string): boolean => {
+  const appendTyping = (text: string, continuing: boolean): boolean => {
     const textarea = textareaRef.current;
     if (!textarea) return false;
     const draft = textarea.value;
     textarea.setSelectionRange(draft.length, draft.length);
     // Start a new line after an earlier draft, but not while typing goes on.
-    const separate = status !== "scrolled-back" && draft && !/\s$/.test(draft);
+    const separate = !continuing && draft && !/\s$/.test(draft);
     return insertText(separate ? `\n${text}` : text, "scrolled-back");
   };
 
