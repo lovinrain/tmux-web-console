@@ -34,6 +34,29 @@ afterEach(() => {
 });
 
 describe("InputBar", () => {
+  it("keeps an unsaved draft and pending submission when the Control Window is toggled", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Full"); });
+    let acknowledge!: (accepted: boolean) => void;
+    const onSubmit = vi.fn(() => new Promise<boolean>((resolve) => { acknowledge = resolve; }));
+    const companion = document.createElement("section");
+    const input = () => screen.getByRole("textbox", { name: "Staged input" });
+    const view = render(<InputBar {...props} onSubmit={onSubmit} />);
+    fireEvent.input(input(), { target: { value: "only in memory" } });
+    (input() as HTMLTextAreaElement).setSelectionRange(5, 7);
+    view.rerender(<InputBar {...props} onSubmit={onSubmit} composerTarget={companion} />);
+    const detached = within(companion).getByRole("textbox", { name: "Staged input" });
+    expect(detached).toHaveValue("only in memory");
+    expect(detached).toMatchObject({ selectionStart: 5, selectionEnd: 7 });
+    fireEvent.keyDown(detached, { key: "Enter", shiftKey: true });
+    view.rerender(<InputBar {...props} onSubmit={onSubmit} />);
+    expect(input()).toHaveAttribute("readonly");
+    expect(input()).toHaveValue("only in memory");
+    await act(async () => acknowledge(true));
+    expect(input()).not.toHaveAttribute("readonly");
+    expect(input()).toHaveValue("");
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith("only in memory", "enter");
+  });
+
   it("keeps view holding opt-in and preserves the existing Shift+Enter submission", async () => {
     const onSubmitKeepingView = vi.fn(async () => true);
     const view = render(<InputBar {...props} />);

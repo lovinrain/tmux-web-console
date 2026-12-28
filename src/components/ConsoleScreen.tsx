@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { renderInControlWindow } from "../desktopControlWindow";
 import {
   BASE_PATH,
   copySession,
@@ -151,6 +152,7 @@ import "./ConsoleHeaderCompact.css";
 
 interface ConsoleScreenProps {
   openFreshSession?: boolean;
+  controlTarget?: HTMLElement | null;
   sessionName: string;
   embedded?: boolean;
   ephemeral?: boolean;
@@ -768,6 +770,7 @@ function SessionNavigationControls({
 export function ConsoleScreen({
   sessionName,
   openFreshSession = false,
+  controlTarget: controlPanel = null,
   embedded = false,
   ephemeral = false,
   instanceId,
@@ -1075,8 +1078,8 @@ export function ConsoleScreen({
     tmuxScrollResetVersionRef.current = ++scrollActionVersionRef.current;
   }, [scrollTargetKey, connection, scrollAgentKind]);
   const visibleBars = { ...localBarVisibility, ...barVisibility };
-  const canHideHeader = !embedded && !ephemeral && !mobileLayout;
-  const headerVisible = !canHideHeader || visibleBars.header;
+  const canHideHeader = !controlPanel && !embedded && !ephemeral && !mobileLayout;
+  const headerVisible = !controlPanel && (!canHideHeader || visibleBars.header);
   const showCollapsedSessionSwitcher = !embedded && !ephemeral && !mobileLayout
     && !desktopTerminalFocus && !visibleBars.sessionTabs && Boolean(onOpenTabSearch);
   const visibleMobileMode = mobileMode ?? localMobileMode;
@@ -2558,7 +2561,7 @@ export function ConsoleScreen({
       data-ephemeral={ephemeral ? "true" : undefined}
       style={consoleShellStyle}
       onPointerDownCapture={onActivate}
-      data-composer-visible={visibleBars.stagedInput || mobileInputVisible}
+      data-composer-visible={!controlPanel && (visibleBars.stagedInput || mobileInputVisible)}
       data-shortcuts-visible={visibleBars.shortcuts || visibleMobileMode === "input"}
       data-mobile-focus={activeMobileFocus}
       data-mobile-distraction-free={mobileDistractionFree ? "true" : "false"}
@@ -2587,7 +2590,7 @@ export function ConsoleScreen({
           : undefined}
         sessionSwitcherOpen={tabSearchOpen}
         hideSessionTabs={ephemeral}
-        availability={{ header: canHideHeader, sessionTabs: Boolean(sessionNavigation) }}
+        availability={{ header: canHideHeader, sessionTabs: Boolean(sessionNavigation), stagedInput: !controlPanel }}
         onChange={setBarVisible}
         workspaceLinks={workspaceLinks}
         callbackControl={callbackControl}
@@ -2674,11 +2677,12 @@ export function ConsoleScreen({
           <ExpandIcon /><span>Focus</span>
         </button>}
       </nav>}
-      <header
+      {renderInControlWindow(controlPanel, <header
         id={embedded ? undefined : "muxdeck-console-header"}
-        className={embedded || ephemeral ? "console-header" : "console-header console-header-compact"}
+        data-control-session={controlPanel ? sessionName : undefined}
+        className={(embedded && !controlPanel) || ephemeral ? "console-header" : "console-header console-header-compact"}
         ref={consoleHeaderRef}
-        hidden={!headerVisible}
+        hidden={!headerVisible && !controlPanel}
       >
         {!embedded && !ephemeral && <div
           className="console-dashboard-navigation"
@@ -3042,7 +3046,7 @@ export function ConsoleScreen({
             <span>Hide</span>
           </button>
         )}
-      </header>
+      </header>)}
 
       {copySessionError?.sourceName === sessionName && (
         <aside className="copy-new-error" role="alert">
@@ -3521,8 +3525,9 @@ export function ConsoleScreen({
         additionalShortcuts={!mobileLayout && !desktopTerminalFocus && !ephemeral && session
           ? <NoteCaptureControls session={session} workspaceId={workspaceId} terminal={terminalRef} selectedText={noteSelection} />
           : undefined}
-        composerVisible={!mobileTerminalFocusActive && (visibleBars.stagedInput || mobileInputVisible)}
-        onHideComposer={mobileLayout ? undefined : () => {
+        composerTarget={controlPanel}
+        composerVisible={!!controlPanel || (!mobileTerminalFocusActive && (visibleBars.stagedInput || mobileInputVisible))}
+        onHideComposer={mobileLayout || controlPanel ? undefined : () => {
           setBarVisible("stagedInput", false);
           terminalRef.current?.focus();
         }}

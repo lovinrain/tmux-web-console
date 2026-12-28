@@ -1,0 +1,155 @@
+.desktop-control-window {
+  display: grid;
+  grid-template-columns: clamp(320px, 36%, 580px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.desktop-control-window > .workspace-navigation-stack {
+  min-width: 0;
+  min-height: 0;
+}
+
+.desktop-control-window .desktop-control-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: auto;
+  overflow: auto;
+  border-left: 1px solid var(--preset-line);
+  background: var(--preset-canvas);
+}
+
+.desktop-control-placeholder {
+  margin: auto;
+  padding: 24px;
+  color: var(--preset-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.desktop-control-panel[data-ready] > .desktop-control-placeholder {
+  display: none;
+}
+
+.desktop-control-panel:not([data-ready]) > :is(.console-header, .staged-composer) {
+  display: none !important;
+}
+
+/* The session identity, workspace widgets and actions each get a row.
+   Keep the same compact buttons as the inline desktop header. */
+html[data-theme][data-palette] .desktop-control-window .desktop-control-panel[data-desktop-focus="false"][data-console-header-tray="false"] > .console-header {
+  display: grid;
+  flex: none;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto;
+  gap: 10px;
+  padding: 12px;
+}
+
+.desktop-control-panel .console-identity {
+  grid-column: 2;
+  min-width: 0;
+}
+
+html[data-theme][data-palette] .desktop-control-window .desktop-control-panel[data-desktop-focus="false"][data-console-header-tray="false"] > .console-header :is(.workspace-header-widgets, .console-actions) {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: visible;
+}
+
+.desktop-control-panel .staged-composer {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  container: control-input / inline-size;
+}
+
+.desktop-control-panel .composer-heading {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.desktop-control-panel .composer-heading label {
+  color: var(--preset-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.desktop-control-panel .composer-heading-tools {
+  margin-right: auto;
+}
+
+.desktop-control-panel .composer-mobile-controls {
+  display: none;
+}
+
+.desktop-control-panel .composer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.desktop-control-panel .composer-body textarea {
+  flex: 1 0 124px;
+  max-height: none;
+  padding: 14px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.desktop-control-panel .composer-actions-primary {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.desktop-control-panel .composer-actions-primary button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 6px 10px;
+}
+
+.desktop-control-panel .composer-send-enter {
+  order: 1;
+}
+
+.desktop-control-panel .composer-status {
+  margin: 0;
+  color: var(--preset-muted);
+  font-size: 10px;
+}
+
+@container control-input (max-width: 480px) {
+  .desktop-control-panel .composer-heading-tools {
+    order: 1;
+    width: 100%;
+  }
+}
+
+@media (max-width: 900px) {
+  .desktop-control-window {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 44% minmax(0, 1fr);
+  }
+
+  .desktop-control-window .desktop-control-panel {
+    border-top: 1px solid var(--preset-line);
+    border-left: 0;
+  }
+}
+
+/* Embedded sessions normally reserve a separate grid row for their header. */
+.console-shell.embedded-console[data-desktop-focus="false"][data-header-visible="false"] {
+  grid-template-rows: auto minmax(0, 1fr) fit-content(46%);
+}

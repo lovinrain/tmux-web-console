@@ -39,8 +39,10 @@ export function ConsoleSessionTitle({ name, title, onRename, navigation, directo
     const request = ++copyRequestRef.current;
     let status: CopyResult["status"];
     try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(value);
+      const button = field === "title" ? titleButtonRef.current : nameButtonRef.current;
+      const clipboard = button?.ownerDocument.defaultView?.navigator.clipboard;
+      if (!clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await clipboard.writeText(value);
       status = "done";
     } catch { status = "manual"; }
     if (copyRequestRef.current === request) setCopied({ field, status });

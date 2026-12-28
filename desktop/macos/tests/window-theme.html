@@ -4,6 +4,7 @@
 <script>
   const choices = [{ id: "muxdeck", name: "Muxdeck dark" }, { id: "paper", name: "Paper" }];
   const nativeWindow = window.muxdeckNativeWindow;
+  if (!location.search.includes("legacy")) nativeWindow.supportsControlWindow = true;
 
   function reportTheme(id) {
     nativeWindow.reportTheme({ selected: id, choices });

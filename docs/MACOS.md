@@ -69,6 +69,31 @@ other. Closing a native window leaves its tmux sessions running.
 The paired views require a server running the frontend that supports split
 workspace windows.
 
+### Put session controls and staged input on the second display
+
+The default split keeps the header and staged input with the terminal. To
+move both to the Navigator, open **Muxdeck → Settings…** (⌘,), check
+**Use Control Window**, and choose **Save**. **Window → Use Control Window**
+toggles the same setting. It applies to open splits and is remembered across
+launches. A combined window stays combined until you split it with ⇧⌘D.
+
+With the setting on, the **Control Window** contains the Navigator tree,
+the selected session's controls, and a larger staged editor. The other
+window keeps the live terminal and terminal shortcut keys. Selecting a tab
+or focusing another pane changes the controls and draft together. **Shift+Enter**
+sends to the selected session through its existing terminal connection.
+The Control Window opens on the other display when available.
+
+Use **Window → Show Control Window** or the existing Navigator shortcut to
+bring it forward. **Keep Control Window on Top** pins it. Turn the setting
+off to return the controls and draft to the sessions window while keeping
+the Navigator separate. Joining or closing a window still restores one
+combined view.
+
+This option requires Muxdeck.app 0.1.7 or later and a server with Control
+Window support. Earlier apps keep the original split. With an older frontend
+that supports only the Navigator, the app falls back to that layout.
+
 ## Set the Navigator text size
 
 Use **View → Navigator Text Size** to scale the Navigator. **100%** restores

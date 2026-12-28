@@ -18,8 +18,9 @@ enum WorkspaceWindow {
         return false
     }
 
-    var script: String {
-        let value = pair.map { "{view: '\(isNavigator ? "navigation" : "sessions")', pair: '\($0.uuidString)'}" } ?? "null"
+    func script(controlWindow: Bool) -> String {
+        let option = controlWindow ? ", controlWindow: true" : ""
+        let value = pair.map { "{view: '\(isNavigator ? "navigation" : "sessions")', pair: '\($0.uuidString)'\(option)}" } ?? "null"
         return "window.muxdeckDesktopWindow = \(value); window.dispatchEvent(new Event('muxdeck-desktop-window'));"
     }
 }
@@ -95,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private static let customServerKey = "customServerURL"
     private static let navigatorShortcutKey = "showNavigatorShortcut"
     private static let navigatorTextSizeKey = "navigatorTextSize"
+    private static let controlWindowKey = "useControlWindow"
     private static let navigatorTextSizes = [80, 90, 100, 110, 125, 150]
     private let hostedServer: MuxdeckServer
     private let preferences: UserDefaults
@@ -123,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let size = preferences.integer(forKey: Self.navigatorTextSizeKey)
         return Self.navigatorTextSizes.contains(size) ? size : 100
     }
+    var useControlWindow: Bool { preferences.bool(forKey: Self.controlWindowKey) }
 
     init(server: MuxdeckServer, preferences: UserDefaults = .standard) {
         hostedServer = server
@@ -146,9 +149,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         server: MuxdeckServer,
         url: URL?,
         presentation: WorkspaceWindow = .combined,
+        controlWindow: Bool = false,
         configuration: WKWebViewConfiguration? = nil
     ) -> BrowserWindow {
         let browser = BrowserWindow(server: server, presentation: presentation,
+                                    controlWindow: controlWindow,
                                     configuration: configuration ?? WKWebViewConfiguration(), app: self)
         browsers.append(browser)
         if let url { browser.webView.load(URLRequest(url: url)) }
@@ -158,9 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func closed(_ browser: BrowserWindow) {
         browsers.removeAll { $0 === browser }
-        if let pair = browser.presentation.pair,
-           let companion = browsers.first(where: { $0.presentation.pair == pair }) {
-            companion.setPresentation(.combined)
+        if let pair = browser.presentation.pair {
+            let remaining = browsers.filter { $0.presentation.pair == pair }
+            if remaining.count == 1 { remaining[0].setPresentation(.combined) }
         }
         refreshWindowThemeMenu()
     }
@@ -232,23 +237,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             members.first(where: { !$0.presentation.isNavigator })?.window.makeKeyAndOrderFront(nil)
             return
         }
-        guard browser.canSplit, let url = browser.webView.url else { return }
+        guard browser.canSplit else { return }
         if let tabGroup = browser.window.tabGroup, tabGroup.windows.count > 1 {
             tabGroup.removeWindow(browser.window)
             browser.window.makeKeyAndOrderFront(nil)
         }
         let pair = UUID()
-        browser.setPresentation(.sessions(pair))
-        let navigator = openWindow(server: browser.server, url: url, presentation: .navigator(pair))
-        if let screen = browser.window.screen,
-           let other = NSScreen.screens.first(where: { $0 !== screen }) {
-            let area = other.visibleFrame.insetBy(dx: 24, dy: 24)
+        browser.setPresentation(.sessions(pair), controlWindow: useControlWindow)
+        if useControlWindow { browser.openControlWindow(pair: pair) }
+        else { openNavigator(for: browser, pair: pair) }
+    }
+
+    @objc private func toggleControlWindow(_ sender: Any?) {
+        setUseControlWindow(!useControlWindow)
+    }
+
+    func setUseControlWindow(_ enabled: Bool) {
+        guard enabled != useControlWindow else { return }
+        preferences.set(enabled, forKey: Self.controlWindowKey)
+        for session in browsers where !session.presentation.isNavigator {
+            guard let pair = session.presentation.pair else { continue }
+            let navigator = browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
+            session.setPresentation(.sessions(pair), controlWindow: enabled)
+            if enabled && navigator?.hasSessionOpener != true {
+                session.openControlWindow(pair: pair)
+            } else if let navigator {
+                navigator.setPresentation(.navigator(pair), controlWindow: enabled)
+            } else {
+                openNavigator(for: session, pair: pair)
+            }
+        }
+    }
+
+    @discardableResult
+    func openNavigator(for browser: BrowserWindow, pair: UUID,
+                       configuration: WKWebViewConfiguration? = nil) -> BrowserWindow? {
+        guard browsers.contains(browser), browser.presentation.pair == pair,
+              let url = browser.webView.url else { return nil }
+        let previous = browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
+        let control = configuration != nil
+        if !control {
+            if useControlWindow { browser.setPresentation(.sessions(pair)) }
+            if let previous { return previous }
+        }
+        // WebKit loads a popup's URL itself. Loading it twice would discard its opener.
+        let navigator = openWindow(server: browser.server, url: control ? nil : url,
+                                   presentation: .navigator(pair), controlWindow: control,
+                                   configuration: configuration)
+        let other = browser.window.screen.flatMap { current in NSScreen.screens.first { $0 !== current } }
+        if let screen = previous?.window.screen ?? other {
+            let area = screen.visibleFrame.insetBy(dx: 24, dy: 24)
             let size = navigator.window.frame.size
             navigator.window.setFrame(NSRect(
                 x: area.minX, y: area.maxY - min(size.height, area.height),
                 width: min(size.width, area.width), height: min(size.height, area.height)
             ), display: true)
         }
+        if let previous {
+            navigator.window.level = previous.window.level
+            navigator.setNavigatorTextSize(previous.navigatorTextSize)
+            previous.window.close()
+        }
+        return navigator
     }
 
     @objc private func reload(_ sender: Any?) {
@@ -301,12 +351,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func openSettings(_ sender: Any?) {
         let alert = NSAlert()
-        alert.messageText = "Show Navigator Shortcut"
-        alert.informativeText = "Press Command with a letter or number to record a shortcut. You can add other modifiers."
+        alert.messageText = "Workspace Windows"
+        alert.informativeText = "When splitting a workspace, move Session Controls and Staged Input into the same window as the Navigator."
+        let controlWindow = NSButton(checkboxWithTitle: "Use Control Window", target: nil, action: nil)
+        controlWindow.state = useControlWindow ? .on : .off
+        let hint = NSTextField(wrappingLabelWithString: "Show Navigator or Control Window shortcut\nPress Command with a letter or number. You can add other modifiers.")
         var shortcut = navigatorShortcut
         let value = NSTextField(wrappingLabelWithString: shortcut.label)
-        value.frame = NSRect(x: 0, y: 0, width: 310, height: 36)
-        alert.accessoryView = value
+        let fields = NSStackView(views: [controlWindow, hint, value])
+        fields.orientation = .vertical
+        fields.alignment = .leading
+        fields.spacing = 12
+        fields.frame.size = NSSize(width: 320, height: 142)
+        for field in [hint, value] { field.widthAnchor.constraint(equalToConstant: 320).isActive = true }
+        alert.accessoryView = fields
         let save = alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -330,6 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         defer { if let monitor { NSEvent.removeMonitor(monitor) } }
         if alert.runModal() == .alertFirstButtonReturn {
             setNavigatorShortcut(key: shortcut.key, modifiers: shortcut.modifiers)
+            setUseControlWindow(controlWindow.state == .on)
         }
     }
 
@@ -363,10 +422,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         if item.action == #selector(toggleNavigatorPin(_:)) {
             let navigator = currentNavigator
+            item.title = navigator?.isControlWindow == true ? "Keep Control Window on Top" : "Keep Navigator on Top"
             item.state = navigator?.window.level == .floating ? .on : .off
             return navigator != nil
         }
-        if item.action == #selector(showNavigator(_:)) { return currentNavigator != nil }
+        if item.action == #selector(showNavigator(_:)) {
+            item.title = currentNavigator?.isControlWindow == true ? "Show Control Window" : "Show Navigator"
+            return currentNavigator != nil
+        }
+        if item.action == #selector(toggleControlWindow(_:)) {
+            item.state = useControlWindow ? .on : .off
+            return true
+        }
         if item.action == #selector(selectNavigatorTextSize(_:)) {
             let navigator = currentNavigator
             item.state = navigator?.navigatorTextSize == item.tag ? .on : .off
@@ -440,6 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         command(servers, "Custom Server…", #selector(openCustomServer(_:)), "l")
         let window = menu("Window")
         command(window, "Split Workspace Across Windows", #selector(toggleSplit(_:)), "d", modifiers: [.command, .shift])
+        command(window, "Use Control Window", #selector(toggleControlWindow(_:)), "")
         showNavigatorItem = command(window, "Show Navigator", #selector(showNavigator(_:)), "")
         command(window, "Keep Navigator on Top", #selector(toggleNavigatorPin(_:)), "")
         window.addItem(.separator())

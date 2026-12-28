@@ -8,6 +8,7 @@ import "./workspaceGroupColors.css";
 import "./light-theme.css";
 import "./theme-presets.css";
 import "./components/SessionReadyAttention.css";
+import "./desktopControlWindow.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

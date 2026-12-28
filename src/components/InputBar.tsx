@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -27,6 +28,7 @@ import {
 } from "../icons";
 import type { AgentScrollMode, ApplicationScrollProfile } from "../agentScrollPreferences";
 import type { UploadedSessionAttachment } from "../api";
+import { renderInControlWindow } from "../desktopControlWindow";
 import {
   LOCAL_VIEW_PREFERENCES_EVENT,
   localViewPreferencesEnabled,
@@ -60,6 +62,7 @@ interface InputBarProps {
   scrollContext?: string;
   enabled: boolean;
   composerVisible?: boolean;
+  composerTarget?: HTMLElement | null;
   shortcutsVisible?: boolean;
   shortcutPanelHeader?: ReactNode;
   additionalShortcuts?: ReactNode;
@@ -454,7 +457,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       id={props.dockId}
       className="input-dock"
       aria-label="Terminal input"
-      hidden={props.composerVisible === false && props.shortcutsVisible === false && !props.shortcutPanelHeader}
+      hidden={(!!props.composerTarget || props.composerVisible === false) && props.shortcutsVisible === false && !props.shortcutPanelHeader}
     >
       {props.shortcutPanelHeader}
       {/* Drafts and pending uploads belong to one session; shortcut controls stay mounted. */}
@@ -470,6 +473,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
   idScope,
   enabled,
   composerVisible = true,
+  composerTarget = null,
   mobileDistractionFree = false,
   onToggleMobileDistractionFree,
   onSend,
@@ -502,6 +506,23 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const attachmentInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
+  // A portal move replaces the textarea within this session. Capture its
+  // uncontrolled value and caret only on detach, including unsaved drafts.
+  const editorState = useRef<{ value: string; start: number; end: number } | null>(null);
+  const attachEditor = useCallback((node: HTMLTextAreaElement | null) => {
+    const previous = textareaRef.current;
+    if (previous) {
+      editorState.current = { value: previous.value, start: previous.selectionStart, end: previous.selectionEnd };
+      composingRef.current = false;
+    }
+    textareaRef.current = node;
+    if (node && editorState.current) {
+      const { value, start, end } = editorState.current;
+      node.value = value;
+      node.setSelectionRange(start, end);
+      editorState.current = null;
+    }
+  }, []);
   const actionPendingRef = useRef(false);
   const attachmentUploadPendingRef = useRef(false);
   const attachmentUploadControllersRef = useRef(new Set<AbortController>());
@@ -638,7 +659,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     if (!textarea) return;
     const frame = window.requestAnimationFrame(() => resizeTextarea(textarea));
     return () => window.cancelAnimationFrame(frame);
-  }, []);
+  }, [composerTarget]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -838,7 +859,8 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
 
   const copyAttachmentPath = async (attachment: StagedAttachmentUpload) => {
     try {
-      await navigator.clipboard.writeText(attachment.terminalText || attachment.path);
+      const owner = textareaRef.current?.ownerDocument.defaultView ?? window;
+      await owner.navigator.clipboard.writeText(attachment.terminalText || attachment.path);
       setAttachmentUploadError(false);
       setAttachmentUploadMessage(`Copied the server path for ${attachment.name}.`);
     } catch {
@@ -884,7 +906,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     const memoSource = memoSourceRef.current?.text === submitted
       ? memoSourceRef.current
       : null;
-    textarea.value = "";
+    if (textareaRef.current) textareaRef.current.value = "";
     memoSourceRef.current = null;
     const draftCleared = recordDraft("", "sent");
     let memoCleanupFailed = false;
@@ -940,7 +962,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
       textarea.focus();
       return;
     }
-    textarea.value = "";
+    if (textareaRef.current) textareaRef.current.value = "";
     memoSourceRef.current = null;
     if (recordDraft("", "queued")) setStatus("queued");
     resizeTextarea(textarea);
@@ -1041,7 +1063,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
   }
   const draftActionPending = actionPending || attachmentUploadPending;
 
-  return (
+  return renderInControlWindow(composerTarget,
       <div
         id={stagedInputId}
         className={attachmentDragActive ? "staged-composer attachment-drag-active" : "staged-composer"}
@@ -1169,8 +1191,9 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
         <div className="composer-body">
           <textarea
             id={stagedTextareaId}
-            ref={textareaRef}
+            ref={attachEditor}
             defaultValue={initialDraft}
+            readOnly={actionPending}
             maxLength={MAX_DRAFT_LENGTH}
             rows={2}
             inputMode="text"

@@ -176,6 +176,7 @@ import {
 import { rebaseWorkspaceEdits } from "./workspaceSync";
 import { forkSyncGroupFromSearch, type ForkSyncSelection } from "./forkSync";
 import { useDesktopWindow } from "./desktopWindow";
+import { ControlWindowHost, useControlWindowTarget } from "./desktopControlWindow";
 import { useWorkspaceViews } from "./useWorkspaceViews";
 import { useForkSync } from "./useForkSync";
 import { ForkSyncControls } from "./components/ForkSyncControls";
@@ -905,6 +906,7 @@ function AppRoutes() {
   const { bindings: shortcutBindings } = useShortcutSettings();
   const { theme } = useTheme();
   const desktopWindow = useDesktopWindow();
+  const controlTarget = useControlWindowTarget(desktopWindow);
   const navigationOnly = desktopWindow?.view === "navigation";
   const desktopPair = desktopWindow?.pair ?? null;
   const [location, setLocation] = useState(currentLocation);
@@ -5054,11 +5056,15 @@ function AppRoutes() {
     const panes = paneLayout ? workspacePaneLeaves(paneLayout.root) : [];
     const activePane = panes.find((pane) => activeWorkspacePane?.layoutId === paneLayout?.id
       && pane.id === activeWorkspacePane?.paneId) ?? panes[0];
+    const controlWindow = desktopWindow.controlWindow === true;
+    const focusedSession = activeRoute?.sessionName ?? activePane?.session ?? null;
     return withWorkspaceSyncNotice(
-      <main className="desktop-workspace-navigation" data-desktop-tabs="vertical" aria-label="Workspace navigator">
+      <main className={controlWindow ? "desktop-workspace-navigation desktop-control-window" : "desktop-workspace-navigation"}
+        data-desktop-tabs="vertical" aria-label={controlWindow ? "Control Window" : "Workspace navigator"}>
         <ActivePaneSessionContext.Provider value={activePane?.session ?? null}>
           {renderWorkspaceNavigation(activeRoute?.sessionName ?? null, activeRoute?.recentsOpen)}
         </ActivePaneSessionContext.Provider>
+        {controlWindow && <ControlWindowHost pair={desktopWindow.pair} sessionName={focusedSession} />}
       </main>,
     );
   }
@@ -5166,6 +5172,7 @@ function AppRoutes() {
             key={`${paneLayout.id}:${paneId}:${sessionName}`}
             sessionName={sessionName}
             embedded
+            controlTarget={active ? controlTarget : null}
             instanceId={`${paneLayout.id}-${paneId}`}
             barVisibility={{ stagedInput: consoleBars.stagedInput }}
             onBarVisibilityChange={setConsoleBarVisibility}
@@ -5230,6 +5237,7 @@ function AppRoutes() {
     return withWorkspaceSyncNotice(
       <ConsoleScreen
         sessionName={sessionName}
+        controlTarget={controlTarget}
         openFreshSession
         sessionRecovery={sessionRecovery}
         onRecreateSession={() => recreateWorkspaceSession({

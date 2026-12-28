@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { ThemePaletteId } from "./themePresets";
 
-type DesktopWindow = { view: "navigation" | "sessions"; pair: string };
+export type DesktopWindow = { view: "navigation" | "sessions"; pair: string; controlWindow?: boolean };
 type WindowThemeChoice = { id: ThemePaletteId; name: string };
 
 export const WINDOW_THEME_REQUEST_EVENT = "muxdeck:window-theme";
@@ -11,6 +11,7 @@ declare global {
     muxdeckDesktopWindow?: DesktopWindow | null;
     muxdeckNativeWindow?: {
       id: string;
+      supportsControlWindow?: boolean;
       reportTheme: (state: { selected: ThemePaletteId; choices: readonly WindowThemeChoice[] }) => void;
     };
   }

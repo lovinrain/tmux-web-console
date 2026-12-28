@@ -53,6 +53,7 @@ struct MacAppSmoke {
             print("The Window Theme menu updates only the focused window and follows focus.")
             await checkWindowMerging(app: app, delegate: delegate, existing: session)
             await checkNavigatorCommands(app: app, delegate: delegate, server: server)
+            await checkControlWindow(app: app, delegate: delegate, preferences: preferences, server: server)
             await checkServers(app: app, delegate: delegate, preferences: preferences, existing: session)
             preferences.removePersistentDomain(forName: profile)
             app.terminate(nil)
@@ -218,6 +219,67 @@ struct MacAppSmoke {
         precondition(!delegate.validateMenuItem(pin) && pin.state == .off)
         navigator.window.close()
         print("The Navigator pin follows the active split and clears when the Navigator becomes a combined window.")
+    }
+
+    @MainActor private static func checkControlWindow(app: NSApplication, delegate: AppDelegate,
+                                                     preferences: UserDefaults, server: MuxdeckServer) async {
+        app.windowsMenu?.update()
+        guard let menu = app.windowsMenu, let option = menu.item(withTitle: "Use Control Window"),
+              let split = menu.item(withTitle: "Split Workspace Across Windows") else {
+            fatalError("Missing workspace split or Control Window option")
+        }
+        precondition(!delegate.useControlWindow && delegate.validateMenuItem(option) && option.state == .off)
+        delegate.setUseControlWindow(true)
+        precondition(delegate.validateMenuItem(option) && option.state == .on)
+        precondition(AppDelegate(server: server, preferences: preferences).useControlWindow)
+
+        let url = URL(string: "session/example/", relativeTo: server.url)!.absoluteURL
+        let session = delegate.openWindow(server: server, url: url)
+        await waitFor("the Control Window workspace to load") {
+            session.canSplit && session.windowTheme != nil && app.keyWindow === session.window
+        }
+        precondition(app.sendAction(split.action!, to: split.target, from: split))
+        await waitFor("the paired Control Window to open") {
+            app.keyWindow?.title == "Control Window — Muxdeck smoke test"
+        }
+        guard let companion = app.keyWindow, let view = companion.contentView as? WKWebView else {
+            fatalError("The Control Window must contain a web view")
+        }
+        let linked = try? await view.evaluateJavaScript("""
+            window.muxdeckDesktopWindow.view === 'navigation' && window.muxdeckDesktopWindow.controlWindow &&
+            window.opener.muxdeckDesktopWindow.controlWindow && window.opener.muxdeckDesktopWindow.view === 'sessions' &&
+            window.opener.muxdeckDesktopWindow.pair === window.muxdeckDesktopWindow.pair
+            """)
+        precondition(linked as? Bool == true, "The Control Window needs its own same-origin sessions opener")
+        precondition(companion.contentMinSize.width / view.pageZoom > 640)
+        menu.update()
+        precondition(menu.item(withTitle: "Show Control Window")?.isEnabled == true)
+        precondition(menu.item(withTitle: "Keep Control Window on Top")?.isEnabled == true)
+        precondition(app.sendAction(option.action!, to: option.target, from: option))
+        precondition(!delegate.useControlWindow && companion.title.hasPrefix("Navigator — "))
+        precondition(companion.contentMinSize.width == 360)
+        let classic = try? await view.evaluateJavaScript("!('controlWindow' in window.muxdeckDesktopWindow)")
+        precondition(classic as? Bool == true)
+        delegate.setUseControlWindow(true)
+        precondition(companion.title.hasPrefix("Control Window — ") && session.presentation.pair != nil)
+        companion.close()
+        precondition(session.presentation.pair == nil)
+        session.window.close()
+
+        let legacyURL = URL(string: "?legacy", relativeTo: url)!.absoluteURL
+        let legacy = delegate.openWindow(server: server, url: legacyURL)
+        await waitFor("the older server fixture") {
+            legacy.canSplit && legacy.windowTheme != nil && app.keyWindow === legacy.window
+        }
+        precondition(app.sendAction(split.action!, to: split.target, from: split))
+        await waitFor("a normal Navigator on an older frontend") {
+            app.keyWindow?.title == "Navigator — Muxdeck smoke test"
+        }
+        app.keyWindow?.close()
+        precondition(legacy.presentation.pair == nil)
+        legacy.window.close()
+        delegate.setUseControlWindow(false)
+        print("Control Window is opt-in, persists, switches live and falls back on older servers.")
     }
 
     @MainActor private static func checkServers(app: NSApplication, delegate: AppDelegate,

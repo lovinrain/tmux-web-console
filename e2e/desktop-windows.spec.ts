@@ -38,6 +38,20 @@ function chooseWindowTheme(page: Page, palette: string) {
   });
 }
 
+async function openControlWindow(page: Page) {
+  await page.context().addInitScript((pair) => {
+    if (window.opener) window.muxdeckDesktopWindow = { view: "navigation", pair, controlWindow: true };
+  }, pair);
+  await page.evaluate(setPresentation, { view: "sessions", pair, controlWindow: true });
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => { window.open(window.location.href, "_blank"); });
+  const control = await popup;
+  await control.setViewportSize({ width: 1180, height: 820 });
+  return control;
+}
+
+const composer = (page: Page) => page.getByRole("textbox", { name: "Staged input", exact: true });
+
 test.use({ viewport: { width: 1400, height: 900 } });
 
 test.beforeAll(() => {
@@ -115,6 +129,59 @@ test("split windows share temporary tabs and selection while other windows stay 
   await expect(tab(page, beta)).toHaveAttribute("aria-selected", "true");
   await expect(tab(page, gamma)).toHaveCount(0);
   await expect(tab(independent, gamma)).toBeVisible();
+});
+
+test("Control Window moves the live controls and per-session editor together and restores them", async ({ page, context }) => {
+  const childSockets: string[] = [];
+  context.on("page", (child) => child.on("websocket", (socket) => childSockets.push(socket.url())));
+  await page.addInitScript(installNativeWindow, "session-window");
+  await page.goto(`/mux/session/${alpha}?tab=${alpha}&tab=${beta}`);
+  await composer(page).fill("keep this with alpha");
+  expect(await page.evaluate(() => window.muxdeckNativeWindow?.supportsControlWindow)).toBe(true);
+  const control = await openControlWindow(page);
+  await expect(composer(control)).toHaveValue("keep this with alpha");
+  await expect(control.getByRole("heading", { name: alpha, exact: true })).toBeVisible();
+  await expect(control.locator(".terminal-view")).toHaveCount(0);
+  await expect(page.locator(".console-header, .staged-composer")).toHaveCount(0);
+  await expect(page.locator(".terminal-view")).toBeVisible();
+  await expect(nav(page)).toHaveCount(0);
+  await control.getByRole("button", { name: "Fit active" }).click();
+  await expect(control.getByRole("button", { name: "Size protected" })).toBeVisible();
+
+  await tab(control, beta).click();
+  await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+  await expect(control.getByRole("heading", { name: beta, exact: true })).toBeVisible();
+  await expect(composer(control)).toHaveValue("");
+  const send = control.getByRole("button", { name: "Send + Enter", exact: true });
+  await composer(control).fill("echo control-window-ok");
+  await expect(send).toBeEnabled();
+  await composer(control).press("Shift+Enter");
+  await expect(composer(control)).toHaveValue("");
+  const output = (name: string) => execFileSync("tmux",
+    [...tmux, "capture-pane", "-p", "-t", `=${name}:`], { encoding: "utf8" });
+  await expect.poll(() => output(beta)).toMatch(/^control-window-ok$/m);
+  expect(output(alpha)).not.toContain("control-window-ok");
+
+  await tab(control, alpha).click();
+  await expect(composer(control)).toHaveValue("keep this with alpha");
+  await composer(control).fill("return this draft on join");
+  await control.reload();
+  await expect(composer(control)).toHaveValue("return this draft on join");
+  await page.addInitScript(setPresentation, { view: "sessions", pair, controlWindow: true });
+  await page.reload();
+  await expect(composer(control)).toHaveValue("return this draft on join");
+  await expect(page.locator(".staged-composer")).toHaveCount(0);
+  expect(childSockets).toEqual([]);
+
+  await control.evaluate(setPresentation, { view: "navigation", pair });
+  await page.evaluate(setPresentation, { view: "sessions", pair });
+  await expect(tab(control, alpha)).toHaveAttribute("aria-selected", "true");
+  await expect(composer(control)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue("return this draft on join");
+  await expect(page.getByRole("heading", { name: alpha, exact: true })).toBeVisible();
+  await control.close();
+  await page.evaluate(setPresentation, null);
+  await expect(tab(page, alpha)).toHaveAttribute("aria-selected", "true");
 });
 
 test("the Navigator keeps grouped tabs in the original tree on wide windows with older Mac apps", async ({ page }) => {
@@ -196,8 +263,25 @@ test("the navigator opens saved pane views on the paired display", async ({ page
   await expect(page.locator(".workspace-pane-leaf")).toHaveCount(2);
   await expect(nav(page)).toHaveCount(0);
   await expect(navigator.locator(".workspace-pane-leaf")).toHaveCount(0);
-  await tab(navigator, beta).click();
+  await navigator.close();
+
+  const control = await openControlWindow(page);
+  const activeHeading = control.getByRole("heading", { level: 1 });
+  await expect(activeHeading).toHaveText(alpha);
+  await composer(control).fill("left pane draft");
+  const right = page.locator('[data-pane-id="right"]');
+  await right.locator(".workspace-pane-leaf-mark").click();
+  await expect(activeHeading).toHaveText(beta);
+  await expect(composer(control)).toHaveValue("");
+  await composer(control).fill("right pane draft");
+  await expect(page.locator('[data-pane-id="left"] .staged-composer textarea')).toHaveValue("left pane draft");
+  await expect(right.locator(".staged-composer")).toHaveCount(0);
+  await tab(control, beta).click();
   await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+  await expect(composer(control)).toHaveValue("right pane draft");
+  await control.close();
+  await page.evaluate(setPresentation, null);
+  await expect(composer(page)).toHaveValue("right pane draft");
 });
 
 test("a native theme request changes only its window and survives session switches and reload", async ({ page, context }) => {

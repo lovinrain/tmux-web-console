@@ -81,7 +81,7 @@ export function RecentSessionPicker({
   const focusAfterEdit = useRef<{ name?: string; control: "select" | "reorder" } | null>(null);
 
   const rowAt = (x: number, y: number) => {
-    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("li[data-session-name]");
+    const row = list.current?.ownerDocument.elementFromPoint(x, y)?.closest<HTMLElement>("li[data-session-name]");
     return row && row.parentElement === list.current ? row.dataset.sessionName ?? null : null;
   };
   const clearDrag = () => {
