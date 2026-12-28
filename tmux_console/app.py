@@ -6854,7 +6854,10 @@ def create_app(
                 text="Muxdeck frontend is not built. Run `npm install && npm run build`.",
                 status=503,
             )
-        return web.FileResponse(index)
+        # An older dashboard can become a session via pushState, then pair
+        # with a different frontend in a newly opened window. Revalidate
+        # the document on navigation. The assets have content-based names.
+        return web.FileResponse(index, headers={"Cache-Control": "private, no-cache"})
 
     app.router.add_get(f"{prefix}/login", login_page)
     app.router.add_post(f"{prefix}/login", login_form)

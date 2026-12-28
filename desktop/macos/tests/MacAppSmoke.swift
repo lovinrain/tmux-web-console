@@ -229,13 +229,24 @@ struct MacAppSmoke {
             fatalError("Missing workspace split or Control Window option")
         }
         precondition(!delegate.useControlWindow)
-        let url = URL(string: "session/native/?workspace=paired", relativeTo: server.url)!.absoluteURL
-        let session = delegate.openWindow(server: server, url: url)
+        let live = MuxdeckServer("http://127.0.0.1:57484/mux/")!
+        let earlier = delegate.openWindow(server: live, url: live.url)
+        await waitFor("the pre-upgrade dashboard to populate WebKit's cache") {
+            earlier.windowTheme != nil && !earlier.webView.isLoading
+        }
+        precondition(earlier.windowTheme?.nativeControls != true)
+
+        // Open the exact same URL in the same persistent WebKit profile.
+        let session = delegate.openWindow(server: live, url: live.url)
+        await waitForPage(session.webView, "the current dashboard despite a cached older page", """
+            !!document.querySelector('.saved-workspace-open')
+            """)
+        _ = try? await session.webView.evaluateJavaScript("document.querySelector('.saved-workspace-open').click()")
         await waitForPage(session.webView, "the inline composer", """
             typeof window.muxdeckNativeWindow.sendControl === 'function' &&
             document.title.includes('Saved workspace') &&
             document.querySelector('.console-header h1')?.textContent === 'native' &&
-            !!document.querySelector('.staged-composer textarea')
+            !!document.querySelector('.staged-composer textarea') && !!document.querySelector('.connection-badge.live')
             """)
         // The preceding test closes a pinned window. Select the workspace
         // after its first render so AppKit has finished restoring focus.
@@ -268,6 +279,7 @@ struct MacAppSmoke {
             """)
         let controlVisible = """
             !!document.querySelector('.desktop-control-panel[data-ready] .console-header')?.offsetHeight &&
+            !!document.querySelector('.connection-badge.live') &&
             document.querySelector('.staged-composer textarea')?.value === 'Keep my draft' &&
             !!document.querySelector('.staged-composer textarea')?.offsetHeight &&
             window.opener === null && !document.querySelector('.terminal-view')
@@ -344,6 +356,28 @@ struct MacAppSmoke {
         opened.window?.close()
         precondition(session.presentation.pair == nil)
         session.window.close()
+
+        // A dashboard kept open during the upgrade navigates to the session
+        // in place. It cannot answer the new companion's control requests.
+        _ = try? await earlier.webView.evaluateJavaScript("""
+            history.pushState(null, '', '/mux/session/native?workspace=paired')
+            """)
+        earlier.window.makeKeyAndOrderFront(nil)
+        await waitFor("the older dashboard's session to become active") {
+            earlier.canSplit && app.keyWindow === earlier.window
+        }
+        precondition(earlier.windowTheme?.nativeControls != true)
+        precondition(app.sendAction(option.action!, to: option.target, from: option))
+        await waitFor("the out-of-date session page to refresh automatically") {
+            earlier.windowTheme?.nativeControls == true && earlier.webView.url?.lastPathComponent == "native"
+        }
+        guard let recovered = app.keyWindow?.contentView as? WKWebView, recovered !== earlier.webView else {
+            fatalError("Automatic refresh must keep the Control Window open")
+        }
+        await waitForPage(recovered, "live controls and original draft after the automatic refresh", controlVisible)
+        recovered.window?.close()
+        earlier.window.close()
+        print("The cached dashboard, in-place upgrade and restored live tmux controls passed.")
 
         let legacyURL = URL(string: "session/example/?legacy", relativeTo: server.url)!.absoluteURL
         let legacy = delegate.openWindow(server: server, url: legacyURL)

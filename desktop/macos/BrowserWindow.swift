@@ -39,6 +39,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     var isControlWindow: Bool { usingControls && presentation.isNavigator && !legacyFrontend }
     private var legacyFrontend: Bool { windowTheme != nil && windowTheme?.nativeControls != true }
     private(set) var windowTheme: WindowTheme?
+    private var refreshedControlPair: UUID?
     private let windowID = UUID()
     private weak var app: AppDelegate?
     private var titleObservation: NSKeyValueObservation?
@@ -76,6 +77,13 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         setPresentation(presentation, controlWindow: controlWindow)
     }
 
+    func loadPage(_ url: URL) {
+        // The dashboard can stay in WebKit's cache across app updates. It
+        // becomes the terminal window through history.pushState, with no
+        // second document request when a saved workspace is selected.
+        webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
     var canSplit: Bool {
         guard let url = webView.url, !webView.isLoading else { return false }
         return server.isWorkspacePage(url)
@@ -105,6 +113,21 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
                                               injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView.evaluateJavaScript(script, completionHandler: nil)
         updateTitle()
+        reconcileControlPages()
+    }
+
+    // A dashboard open during an upgrade can already be showing a session
+    // when the new companion is created. Wait for both pages to report
+    // support. Two legacy pages still use the original Navigator split.
+    private func reconcileControlPages() {
+        guard let pair = presentation.pair, let peer = app?.controlPeer(of: self),
+              windowTheme != nil, peer.windowTheme != nil, legacyFrontend != peer.legacyFrontend
+        else { return }
+        let older = legacyFrontend ? self : peer
+        guard older.refreshedControlPair != pair, let url = older.webView.url,
+              older.server.isWorkspacePage(url) else { return }
+        older.refreshedControlPair = pair
+        older.webView.reloadFromOrigin()
     }
 
     // Native windows have no opener. Only a main frame of the selected
@@ -166,6 +189,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         windowTheme = theme
         updateTitle()
         updateMinimumSize()
+        reconcileControlPages()
         if window.isKeyWindow { app?.refreshWindowThemeMenu() }
     }
 

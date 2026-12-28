@@ -123,6 +123,33 @@ async def test_auth_protects_html_api_sse_and_websocket_routes(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_workspace_documents_revalidate_after_a_frontend_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    index = dist / "index.html"
+    index.write_text("original frontend")
+    monkeypatch.setattr("tmux_console.app.DIST", dist)
+    async with TestClient(TestServer(authenticated_app(tmp_path))) as client:
+        login = await client.post(
+            "/mux/api/auth/login", json={"username": TEST_USERNAME, "password": TEST_PASSWORD},
+        )
+        assert login.status == 200
+        dashboard = await client.get("/mux/")
+        assert await dashboard.text() == "original frontend"
+        assert dashboard.headers["Cache-Control"] == "private, no-cache"
+        validator = {"If-None-Match": dashboard.headers["ETag"]}
+        assert (await client.get("/mux/", headers=validator)).status == 304
+
+        index.write_text("current frontend")
+        for route in ("/mux/", "/mux/session/agent?workspace=one", "/mux/panes/pair?workspace=one"):
+            page = await client.get(route, headers=validator)
+            assert await page.text() == "current frontend"
+            assert page.headers["Cache-Control"] == "private, no-cache"
+
+
+@pytest.mark.asyncio
 async def test_form_login_remembers_browser_and_logout_revokes_it(tmp_path: Path):
     store = auth_store(tmp_path)
     app = create_app(

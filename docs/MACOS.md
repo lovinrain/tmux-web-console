@@ -94,13 +94,20 @@ Use **Window → Show Control Window** or the existing Navigator shortcut to
 bring it forward. **Keep Control Window on Top** pins it. Joining or closing
 a window restores one combined view.
 
-Use Muxdeck.app 0.1.9 or later with a current server frontend. Quit any
+Use Muxdeck.app 0.1.10 or later with a current server frontend. Quit any
 older running copy before opening the replacement. The Mac app creates both
 windows directly, including when WebKit blocks popups. Each pair exchanges
 drafts and terminal actions only for the selected live session and pane.
 During a switch, Send becomes available when both windows agree on the
 destination and the terminal is connected. A server with an older frontend
 can still use the original Navigator split.
+
+Version 0.1.10 requests the current dashboard when opening a window. If
+one window was already open during an upgrade and only the other supports
+native controls, Muxdeck refreshes the older page once at its current session.
+Your saved drafts and login stay in place. In 0.1.9, if both windows show
+the same session but the Control Window keeps saying **Waiting**, select
+the window with the terminal and choose **View → Reload** (⌘R).
 
 ## Set the Navigator text size
 

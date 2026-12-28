@@ -41,13 +41,20 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - name: Stage the workspace frontend for the native menu test
+      - name: Set up Python for the live workspace
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Stage Muxdeck and tmux for the native menu test
         run: |
           set -euo pipefail
           web="$RUNNER_TEMP/muxdeck-web"
           mkdir "$web"
           cp -R src package.json package-lock.json index.html tsconfig.json vite.config.ts "$web/"
+          cp -R tmux_console muxpilot pyproject.toml README.md "$web/"
+          command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux
           cd "$web"
+          python3 -m pip install -e .
           npm ci
           npx --no-install vite build
       - name: Smoke-test the Mac app and Control Window with WebKit
@@ -58,11 +65,7 @@ jobs:
           ditto "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$smoke_app"
           plutil -replace MuxdeckServerURL -string 'http://127.0.0.1:57483/mux/' "$smoke_app/Contents/Info.plist"
           codesign --force --sign - "$smoke_app"
-          mkdir -p "$fixture/mux/session/example" "$fixture/mux/session/native" "$fixture/mux/api/sessions" "$fixture/mux/api/workspaces"
-          cp -R "$RUNNER_TEMP/muxdeck-web/dist/assets" "$fixture/mux/"
-          cp "$RUNNER_TEMP/muxdeck-web/dist/index.html" "$fixture/mux/session/native/index.html"
-          cp desktop/macos/tests/sessions.json "$fixture/mux/api/sessions/index.html"
-          cp desktop/macos/tests/workspace.json "$fixture/mux/api/workspaces/paired"
+          mkdir -p "$fixture/mux/session/example"
           cp desktop/macos/tests/window-theme.html "$fixture/mux/index.html"
           cp "$fixture/mux/index.html" "$fixture/mux/session/example/index.html"
           printf '<meta http-equiv="refresh" content="0;url=/mux/session/example/">\n' > "$fixture/index.html"
@@ -70,13 +73,22 @@ jobs:
           server_pid=$!
           python3 -u -m http.server 7683 --bind 127.0.0.1 --directory "$fixture" > "$fixture/localhost.log" 2>&1 &
           localhost_pid=$!
+          python3 -u desktop/macos/tests/control_server.py > "$fixture/live.log" 2>&1 &
+          live_pid=$!
           app_pid=
           cleanup() {
             if [[ -n "$app_pid" ]]; then kill "$app_pid" 2>/dev/null || true; fi
             kill "$server_pid" 2>/dev/null || true
             kill "$localhost_pid" 2>/dev/null || true
+            kill "$live_pid" 2>/dev/null || true
+            wait "$live_pid" 2>/dev/null || true
           }
           trap cleanup EXIT
+          for attempt in {1..40}; do
+            if curl -fsS 'http://127.0.0.1:57484/mux/api/health' >/dev/null; then break; fi
+            kill -0 "$live_pid" || { cat "$fixture/live.log"; exit 1; }
+            sleep 0.25
+          done
           for attempt in {1..20}; do
             if curl -fsS 'http://127.0.0.1:57483/' >/dev/null && curl -fsS 'http://127.0.0.1:7683/' >/dev/null; then break; fi
             sleep 0.25
@@ -103,7 +115,7 @@ jobs:
             desktop/macos/tests/MacAppSmoke.swift -o "$test_binary" \
             -D MUXDECK_MAC_APP_TEST
           codesign --force --sign - "$test_app"
-          if ! "$test_binary"; then cat "$fixture/server.log" "$fixture/localhost.log"; exit 1; fi
+          if ! "$test_binary"; then cat "$fixture/server.log" "$fixture/localhost.log" "$fixture/live.log"; exit 1; fi
       - name: Package the app
         run: |
           ditto -c -k --keepParent "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$RUNNER_TEMP/Muxdeck-macOS-universal.zip"

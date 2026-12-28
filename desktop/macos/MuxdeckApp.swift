@@ -156,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                     controlWindow: controlWindow,
                                     configuration: configuration ?? WKWebViewConfiguration(), app: self)
         browsers.append(browser)
-        if let url { browser.webView.load(URLRequest(url: url)) }
+        if let url { browser.loadPage(url) }
         browser.window.makeKeyAndOrderFront(nil)
         return browser
     }
@@ -291,8 +291,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func reload(_ sender: Any?) {
         guard let browser = currentBrowser else { return }
-        if browser.webView.url == nil { browser.webView.load(URLRequest(url: browser.server.url)) }
-        else { browser.webView.reload() }
+        if browser.webView.url == nil { browser.loadPage(browser.server.url) }
+        else { browser.webView.reloadFromOrigin() }
     }
 
     @objc private func toggleNavigatorPin(_ item: NSMenuItem) {
