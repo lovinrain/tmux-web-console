@@ -87,6 +87,7 @@ async def test_real_tmux_websocket_input_output_resize_history_and_titles(
                 output.extend(message.data)
         assert ready is not None
         assert ready["paneId"] == pane_id
+        assert ready["inHistory"] is False
 
         await websocket.send_bytes(b"printf 'LIVE_MARKER unicode-ok\\n'\r")
         deadline = asyncio.get_running_loop().time() + 5
@@ -266,6 +267,14 @@ async def test_real_tmux_websocket_input_output_resize_history_and_titles(
         assert pane_format("#{pane_in_mode}") == "1"
         first_scroll_position = int(pane_format("#{scroll_position}"))
         assert first_scroll_position > 0
+        # A page opened now is told that typing would not reach the program.
+        revisit = await client.ws_connect(
+            f"/ws/terminal?session={quote(session_name)}&cols=74&rows=23"
+        )
+        while (message := await asyncio.wait_for(revisit.receive(), 2)).type != WSMsgType.TEXT:
+            pass
+        assert json.loads(message.data)["inHistory"] is True
+        await revisit.close()
 
         assert await request_history("page-up") == {
             "type": "historyAck",

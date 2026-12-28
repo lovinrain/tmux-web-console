@@ -6645,11 +6645,17 @@ def create_app(
             # Keep readiness inside cleanup: a browser can disappear while its
             # PTY is attaching, before the first control frame is delivered.
             await app[WORKSPACE_VIEWS_KEY].sync_sizes()
+            in_history = False
+            if session.active_pane:
+                # An earlier visit may have left the pane scrolled back.
+                with contextlib.suppress(TmuxError):
+                    in_history = await app[TMUX_KEY].pane_in_history(session.active_pane.id)
             await websocket.send_str(json.dumps({
                 "type": "ready",
                 "session": session.name,
                 "paneId": session.active_pane.id if session.active_pane else None,
                 "ignoreSize": ignore_size,
+                "inHistory": in_history,
             }))
             async for message in websocket:
                 if app[WORKSPACE_VIEWS_KEY].is_evicted(viewer):

@@ -90,7 +90,7 @@ TMUX_SESSION_ID_PATTERN = re.compile(r"^\$\d+$")
 TMUX_PANE_ID_PATTERN = re.compile(r"^%\d+$")
 TERMINATE_IDENTITY_MISMATCH = "MUXDECK_SESSION_IDENTITY_CHANGED"
 TERMINAL_HISTORY_ACTIONS = frozenset(
-    {"page-up", "page-down", "line-up", "line-down", "exit"}
+    {"page-up", "page-down", "line-up", "line-down", "settle", "exit"}
 )
 COPY_MODE_OR_LIVE = "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}"
 CANCEL_COPY_MODE = 'if-shell -F "#{==:#{pane_mode},copy-mode}" "send-keys -X cancel"'
@@ -1134,6 +1134,11 @@ class TmuxClient:
                 return session
         raise TmuxSessionNotFoundError(f"tmux session not found: {name}")
 
+    async def pane_in_history(self, pane_id: str) -> bool:
+        validate_tmux_pane_id(pane_id)
+        mode = await self.run(["display-message", "-p", "-t", pane_id, "#{pane_mode}"])
+        return mode.strip() == "copy-mode"
+
     async def navigate_history(
         self,
         client_pid: int,
@@ -1161,6 +1166,8 @@ class TmuxClient:
         action: str,
     ) -> bool:
         commands = {
+            # Asked before typing into a pane that may still show history.
+            "settle": LEAVE_HISTORY_AT_BOTTOM,
             # -e also leaves history when the keyboard scrolls to the bottom.
             "page-up": "copy-mode -e -u",
             "page-down": "send-keys -X page-down",
@@ -1171,12 +1178,12 @@ class TmuxClient:
             "line-down": "send-keys -X scroll-down",
             "exit": "send-keys -X cancel",
         }
-        if action in {"page-up", "line-up"}:
+        if action in {"page-up", "line-up", "settle"}:
             mode_condition = COPY_MODE_OR_LIVE
         else:
             mode_condition = "#{==:#{pane_mode},copy-mode}"
         command = commands[action]
-        if action != "exit":
+        if action not in {"settle", "exit"}:
             # Covers copy mode entered without -e, and a pane with no history.
             command = f"{command} ; {LEAVE_HISTORY_AT_BOTTOM}"
         pane = await self._dispatch_client_command(

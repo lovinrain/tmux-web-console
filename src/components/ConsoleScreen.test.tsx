@@ -51,6 +51,7 @@ const liveTerminalState = vi.hoisted(() => ({
   onHistoryNavigation: null as null | ((
     action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
   ) => void),
+  onHistoryInput: null as null | ((text: string) => boolean),
 }));
 
 vi.mock("../api", () => ({
@@ -101,6 +102,7 @@ vi.mock("./LiveTerminal", async () => {
         onStateChange,
         onOpenFilePath,
         onHistoryNavigation,
+        onHistoryInput,
       }: {
         browserCopyMode?: boolean;
         layoutSuspended?: boolean;
@@ -111,12 +113,14 @@ vi.mock("./LiveTerminal", async () => {
         onHistoryNavigation?: (
           action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
         ) => void;
+        onHistoryInput?: (text: string) => boolean;
       },
       ref,
     ) {
       liveTerminalState.onStateChange = onStateChange;
       liveTerminalState.onOpenFilePath = onOpenFilePath ?? null;
       liveTerminalState.onHistoryNavigation = onHistoryNavigation ?? null;
+      liveTerminalState.onHistoryInput = onHistoryInput ?? null;
       useImperativeHandle(ref, () => liveTerminalHandle, []);
       return (
         <div
@@ -1328,6 +1332,53 @@ describe("ConsoleScreen session identity", () => {
 
     expect(liveTerminalHandle.navigateHistory.mock.calls).toEqual([["page-up"], ["page-down"]]);
     expect(liveTerminalHandle.send.mock.calls).toEqual([["\x1b[1;5F"]]);
+  });
+
+  it("stages text typed into tmux history without resizing the terminal", async () => {
+    const onBarVisibilityChange = vi.fn();
+    const bars = { sessionTabs: true, stagedInput: true, shortcuts: true };
+    const snapshot = session();
+    const screenWith = (barVisibility: typeof bars) => <ConsoleScreen sessionName="test"
+      sessionSnapshot={snapshot} onBack={vi.fn()} barVisibility={barVisibility}
+      onBarVisibilityChange={onBarVisibilityChange} />;
+    const view = renderWithTheme(screenWith(bars));
+    act(() => liveTerminalState.onStateChange?.("live"));
+    const type = (text: string) => act(() => { expect(liveTerminalState.onHistoryInput?.(text)).toBe(true); });
+    const floating = () => screen.queryByRole("textbox", { name: "Floating staged input" });
+
+    type("fix");
+    expect(screen.getByRole("textbox", { name: "Staged input" })).toHaveValue("fix");
+    expect(screen.getByRole("textbox", { name: "Staged input" })).toHaveFocus();
+    expect(floating()).not.toBeInTheDocument();
+
+    // Showing the hidden composer would shrink the terminal under the reader.
+    view.rerender(<ThemeProvider>{screenWith({ ...bars, stagedInput: false })}</ThemeProvider>);
+    type(" the");
+    await waitFor(() => expect(floating()).toHaveFocus());
+    expect(floating()).toHaveValue("fix the");
+    fireEvent.click(screen.getByRole("button", { name: "Close floating staged input" }));
+
+    view.rerender(<ThemeProvider>{screenWith(bars)}</ThemeProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Enter desktop terminal focus" }));
+    type(" tests");
+    await waitFor(() => expect(floating()).toHaveFocus());
+    expect(floating()).toHaveValue("fix the tests");
+    expect(screen.getByRole("main")).toHaveAttribute("data-desktop-focus", "true");
+    expect(onBarVisibilityChange).not.toHaveBeenCalled();
+  });
+
+  it("opens the phone's Input view for text typed into tmux history", async () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+      matches: query.startsWith("(max-width: 640px)"),
+      addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    })));
+    renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={session()} onBack={vi.fn()} />);
+    act(() => liveTerminalState.onStateChange?.("live"));
+    act(() => { expect(liveTerminalState.onHistoryInput?.("fix it")).toBe(true); });
+    const draft = screen.getByRole("textbox", { name: "Staged input" });
+    expect(draft).toHaveValue("fix it");
+    await waitFor(() => expect(draft).toHaveFocus());
+    expect(screen.getByRole("main")).toHaveAttribute("data-mobile-focus", "input");
   });
 
   it("updates recommendations when the foreground agent or selected session changes", () => {

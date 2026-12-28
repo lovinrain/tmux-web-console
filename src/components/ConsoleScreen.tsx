@@ -1488,6 +1488,23 @@ export function ConsoleScreen({
     window.requestAnimationFrame(() => inputBarRef.current?.focus());
   }, [setMobileMode, showComposer]);
 
+  const composerVisible = controlsOnly || Boolean(controlPanel)
+    || (!controlsMoved && !mobileTerminalFocusActive && (visibleBars.stagedInput || mobileInputVisible));
+  const stageHistoryInput = useCallback((text: string) => {
+    if (!inputBarRef.current?.appendTyping(text)) return false;
+    // Phones show it only in their Input view, and desktop Focus hides it.
+    const composerShown = mobileLayout ? mobileInputVisible : composerVisible && !desktopTerminalFocus;
+    // Revealing a hidden composer would resize the terminal and move the text
+    // being read, so use the floating input where there is one.
+    if (composerShown && !floatingInputPanelState.open) return true;
+    // A separate Control Window mirrors the draft, so nothing needs revealing.
+    if (!floatingInputRef.current?.open() && !composerShown && !controlsMoved) revealAndFocusComposer();
+    return true;
+  }, [
+    composerVisible, controlsMoved, desktopTerminalFocus, floatingInputPanelState.open, mobileInputVisible, mobileLayout,
+    revealAndFocusComposer,
+  ]);
+
   const selectMobileFocus = useCallback((focus: "overview" | MobileConsoleMode) => {
     if (ephemeral && focus === "overview") return;
     setMobileTerminalFocus(false);
@@ -3186,6 +3203,7 @@ export function ConsoleScreen({
           onStateChange={stateChange}
           onPaneChange={paneChange}
           onHistoryNavigation={historyNavigation}
+          onHistoryInput={stageHistoryInput}
         />}
         </div>
         {heldView.snapshot && <HeldTerminalView snapshot={heldView.snapshot} sessionName={sessionName}
@@ -3558,8 +3576,7 @@ export function ConsoleScreen({
           ? <NoteCaptureControls session={session} workspaceId={workspaceId} terminal={terminalRef} selectedText={noteSelection} />
           : undefined}
         composerTarget={controlPanel}
-        composerVisible={controlsOnly || !!controlPanel ||
-          (!controlsMoved && !mobileTerminalFocusActive && (visibleBars.stagedInput || mobileInputVisible))}
+        composerVisible={composerVisible}
         onHideComposer={mobileLayout || controlPanel || controlsOnly ? undefined : () => {
           setBarVisible("stagedInput", false);
           terminalRef.current?.focus();

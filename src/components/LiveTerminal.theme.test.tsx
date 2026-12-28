@@ -397,8 +397,11 @@ describe("LiveTerminal browser copy mode", () => {
       window.dispatchEvent(new Event("focus"));
       vi.advanceTimersByTime(80);
     });
-    expect(socket.send).toHaveBeenCalledOnce();
-    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "viewFocus", active: true }));
+    // No resize: only the focus, and a check whether the pane was scrolled back.
+    expect(socket.send.mock.calls).toEqual([
+      [JSON.stringify({ type: "viewFocus", active: true })],
+      [JSON.stringify({ type: "history", action: "settle" })],
+    ]);
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     act(() => document.dispatchEvent(new Event("visibilitychange")));
     expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ type: "viewFocus", active: false }));
@@ -1121,6 +1124,99 @@ describe("LiveTerminal themes", () => {
       [JSON.stringify({ type: "history", action: "line-down" })],
       [JSON.stringify({ type: "history", action: "exit" })],
     ]);
+  });
+
+  it("stages text typed into tmux history and sends other input to the terminal", () => {
+    const ref = createRef<LiveTerminalHandle>();
+    const onHistoryInput = vi.fn((_text: string) => true);
+    const onHistoryNavigation = vi.fn();
+    render(<LiveTerminal ref={ref} session="agent" ignoreSize={false} theme="dark" {...callbacks}
+      onHistoryNavigation={onHistoryNavigation} onHistoryInput={onHistoryInput} />);
+    const terminal = terminalMocks.instances[0];
+    const socket = socketMocks.instances[0];
+    act(() => socket.emit("open"));
+    const reply = (message: object) => act(() => socket.emitMessage(JSON.stringify(message)));
+    const sent = () => socket.send.mock.calls.map(([data]) => (
+      typeof data === "string" ? data : new TextDecoder().decode(data as Uint8Array)
+    ));
+    const settle = JSON.stringify({ type: "history", action: "settle" });
+
+    // The pane was already in history when this page opened. At its bottom it
+    // would look live but stay frozen, so the page asks to leave it there.
+    reply({ type: "ready", paneId: "%1", inHistory: true });
+    expect(sent().at(-1)).toBe(settle);
+    reply({ type: "historyAck", action: "settle", inHistory: true });
+    expect(onHistoryNavigation.mock.calls).toEqual([["settle", "accepted", true]]);
+    socket.send.mockClear();
+    terminal.emitData("g");
+    terminal.emitData("o");
+    expect(sent()).toEqual([settle]);
+    reply({ type: "historyAck", action: "settle", inHistory: true });
+    expect(onHistoryInput.mock.calls).toEqual([["go"]]);
+    expect(onHistoryNavigation).toHaveBeenCalledOnce();
+
+    // A send leaves history, so the next key goes straight to the terminal.
+    act(() => { void ref.current?.submit("go on", "enter"); });
+    reply({ type: "inputAck", id: JSON.parse(sent()[1]).id });
+    terminal.emitData("a");
+    expect(sent().slice(2)).toEqual(["a"]);
+
+    // Text typed before a scroll is acknowledged is checked as well, even when
+    // the reply to an earlier action arrives in between.
+    socket.send.mockClear();
+    act(() => { ref.current?.navigateHistory("page-down"); });
+    act(() => { ref.current?.navigateHistory("page-up"); });
+    reply({ type: "historyAck", action: "page-down", inHistory: false });
+    terminal.emitData("b");
+    reply({ type: "historyAck", action: "page-up", inHistory: false });
+    reply({ type: "historyAck", action: "settle", inHistory: false });
+    expect(sent()).toEqual([
+      JSON.stringify({ type: "history", action: "page-down" }),
+      JSON.stringify({ type: "history", action: "page-up" }), settle, "b",
+    ]);
+    expect(onHistoryInput).toHaveBeenCalledOnce();
+
+    // Coming back to the page notices that another device scrolled the pane.
+    socket.send.mockClear();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(sent()).toEqual([settle]);
+    reply({ type: "historyAck", action: "settle", inHistory: true });
+    terminal.emitData("c");
+    reply({ type: "historyAck", action: "settle", inHistory: true });
+    expect(onHistoryInput).toHaveBeenLastCalledWith("c");
+  });
+
+  it("checks for a frozen view after resizing a pane that shows tmux history", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ref = createRef<LiveTerminalHandle>();
+    render(<LiveTerminal ref={ref} session="agent" ignoreSize={false} theme="dark" {...callbacks} />);
+    const socket = socketMocks.instances[0];
+    act(() => socket.emit("open"));
+    const resize = (cols: number) => {
+      socket.send.mockClear();
+      terminalMocks.instances[0].cols = cols;
+      act(() => {
+        resizeObserverMocks.instances[0].emit();
+        vi.advanceTimersByTime(80);
+      });
+      return socket.send.mock.calls.map(([data]) => JSON.parse(String(data)).type);
+    };
+    expect(resize(100)).toEqual(["resize"]);
+    act(() => { ref.current?.navigateHistory("page-up"); });
+    act(() => socket.emitMessage(JSON.stringify({ type: "historyAck", action: "page-up", inHistory: true })));
+    expect(resize(120)).toEqual(["resize", "history"]);
+  });
+
+  it("types into tmux history as before where there is no staged input", () => {
+    render(<LiveTerminal session="shell" ignoreSize={false} theme="dark" {...callbacks} />);
+    const socket = socketMocks.instances[0];
+    act(() => socket.emit("open"));
+    act(() => socket.emitMessage(JSON.stringify({ type: "ready", paneId: "%1", inHistory: true })));
+    socket.send.mockClear();
+    terminalMocks.instances[0].emitData("q");
+    expect(socket.send).toHaveBeenCalledOnce();
+    expect(new TextDecoder().decode(socket.send.mock.calls[0][0] as Uint8Array)).toBe("q");
   });
 
   it("matches history acknowledgements to their original view and rejects pending work on disconnect", () => {

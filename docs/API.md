@@ -1300,7 +1300,8 @@ Connect to:
 ```
 
 `identity` is the current identity string supplied by the session snapshot.
-The server first sends a JSON `ready` message. Binary WebSocket frames carry
+The server first sends a JSON `ready` message; its `inHistory` tells whether the
+session's active pane already shows tmux history. Binary WebSocket frames carry
 PTY output and client binary frames carry raw terminal input. JSON control
 messages support `{type:"resize",cols,rows}`, acknowledged raw writes via
 `{type:"input",id,data}`, and `{type:"history",action}` navigation. For staged
@@ -1349,7 +1350,10 @@ reattachment. Evicted IDs cannot attach again (HTTP 423) until
 The snapshot's `evicted` flag lets a client recover a missed eviction notice.
 Ordinary server shutdown closes sockets with 1001 and permits reconnection.
 
-History actions are `page-up`, `page-down`, `line-up`, `line-down`, and `exit`.
+History actions are `page-up`, `page-down`, `line-up`, `line-down`, `settle`, and
+`exit`. `settle` does not scroll: it leaves history at the latest output and
+otherwise only reports whether the pane shows history. The web client asks it
+before typing into a pane it scrolled back, and stages the text if so.
 `line-up` enters tmux copy mode without paging and scrolls up one row;
 `line-down` scrolls down one row only while copy mode is active. Scrolling down
 to the latest output leaves copy mode, unless text is being selected there.

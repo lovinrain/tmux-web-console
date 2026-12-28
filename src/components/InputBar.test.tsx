@@ -987,6 +987,24 @@ describe("InputBar", () => {
     expect(screen.getByText(/Draft loaded locally/)).toBeVisible();
   });
 
+  it("continues a draft with text typed while scrolled back and explains why it is there", () => {
+    window.localStorage.setItem("muxdeck-terminal-draft:test-session", "earlier draft");
+    const ref = createRef<InputBarHandle>();
+    render(<InputBar {...props} ref={ref} />);
+    const textarea = screen.getByRole("textbox", { name: "Staged input" });
+
+    act(() => { expect(ref.current?.appendTyping("fix")).toBe(true); });
+    expect(textarea).toHaveValue("earlier draft\nfix");
+    expect(textarea).toHaveFocus();
+    act(() => { ref.current?.appendTyping(" the"); });
+    expect(textarea).toHaveValue("earlier draft\nfix the");
+
+    fireEvent.input(textarea, { target: { value: "earlier draft\nfix the tests" } });
+    expect(screen.getByText(/You typed this while scrolled back/)).toBeVisible();
+    fireEvent.input(textarea, { target: { value: "" } });
+    expect(screen.queryByText(/You typed this while scrolled back/)).not.toBeInTheDocument();
+  });
+
   it("mirrors every draft change and accepts replacement text without prompting", async () => {
     window.localStorage.setItem("muxdeck-terminal-draft:test-session", "restored draft");
     const ref = createRef<InputBarHandle>();

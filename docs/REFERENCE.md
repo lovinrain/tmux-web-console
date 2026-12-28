@@ -212,6 +212,21 @@ The history actions are available while the terminal connection is live; `Focus`
 / `Exit` remains available even during a reconnect. Use Scrollback for a separate
 retained snapshot.
 
+While these controls show tmux history, text typed or pasted into the terminal
+goes to `Staged input` and the view stays where it is. The text used to run
+tmux's copy-mode commands instead of reaching the agent. `Send + Enter` then
+delivers it and returns to the live output; `Send & keep view` keeps a picture of
+what you were reading. In `Focus`, or with the staged input hidden, the text goes
+to the floating input, so the terminal keeps its size. A phone opens its `Input`
+view instead, and tmux can shift the text by up to a screen as the terminal gets
+shorter. At the latest output, typing goes straight to the terminal again.
+
+tmux's own keys keep working in history: after its prefix, a search (`Ctrl+S`,
+`Ctrl+R`), `Escape` or another control key, the keyboard belongs to tmux until you
+scroll with these controls again. History entered with tmux's own keys, such as
+`Ctrl+B` then `[`, also takes letters as tmux commands until you leave the page
+and come back to it.
+
 Both layouts also offer `Tmux Line↑` and `Tmux Line↓` directly after the tmux
 page controls. Press and hold any enabled page or line scroll button to scroll
 continuously. Page buttons start repeating after 350 ms, with at least 100 ms

@@ -226,3 +226,18 @@ async def test_page_up_without_history_keeps_the_terminal_live(console: Console)
     assert console.view() == ":"
     await console.type("ok")
     await console.wait(lambda: console.received("short") == b"ok")
+
+
+async def test_settle_keeps_a_scrolled_back_view_and_leaves_the_bottom(console: Console) -> None:
+    assert await console.navigate("settle") is False
+    await console.navigate("page-up")
+    assert await console.navigate("settle") is True
+    assert console.view() == "copy-mode:18"
+
+    # A pane can be left at the bottom of history, where it looks live.
+    await console.navigate("exit")
+    console.tmux("copy-mode", "-t", console.pane)
+    assert console.view() == "copy-mode:0"
+    assert await console.navigate("settle") is False
+    assert console.view() == ":"
+    assert console.received() == b""

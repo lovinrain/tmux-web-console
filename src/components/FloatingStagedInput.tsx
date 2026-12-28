@@ -50,7 +50,8 @@ export interface FloatingStagedInputPanelState {
 }
 
 export interface FloatingStagedInputHandle {
-  open: () => void;
+  /** Opens and focuses the panel. Returns false where it cannot be shown. */
+  open: () => boolean;
   close: () => void;
   toggle: () => void;
 }
@@ -297,10 +298,14 @@ export const FloatingStagedInput = forwardRef<
   }, [updatePanel]);
 
   useImperativeHandle(ref, () => ({
-    open: openPanel,
+    open: () => {
+      if (!active || !desktop) return false;
+      openPanel();
+      return true;
+    },
     close: closePanel,
     toggle: togglePanel,
-  }), [closePanel, openPanel, togglePanel]);
+  }), [active, closePanel, desktop, openPanel, togglePanel]);
 
   useEffect(() => {
     onPanelStateChange?.({ open: panel.open, pinned: panel.pinned });

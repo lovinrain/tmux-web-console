@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -23,6 +24,7 @@ import {
   type SessionAttachmentUploader,
 } from "../attachments";
 import { CloseIcon, AttachmentIcon } from "../icons";
+import { HistoryTyping } from "../historyTyping";
 import type { TerminalSubmissionTerminator } from "../terminalInput";
 import { TerminalFileLinkProvider } from "../terminalFileLinks";
 import { captureTerminal, type TerminalCaptureSnapshot } from "../terminalCapture";
@@ -35,7 +37,8 @@ import type { ConnectionState } from "../types";
 import type { ApplicationScrollProfile } from "../agentScrollPreferences";
 import type { SessionKind } from "../sessionDashboardModel";
 
-export type TerminalHistoryAction = "page-up" | "page-down" | "line-up" | "line-down" | "exit";
+/** `settle` leaves history only at its bottom, before typing into the terminal. */
+export type TerminalHistoryAction = "page-up" | "page-down" | "line-up" | "line-down" | "settle" | "exit";
 export type TerminalHistoryResult = "accepted" | "rejected" | "disconnected";
 export interface ApplicationScrollResult {
   status: "accepted" | "rejected" | "disconnected";
@@ -77,6 +80,11 @@ interface LiveTerminalProps {
   onHistoryNavigation?: (
     action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
   ) => void;
+  /**
+   * Takes text typed while the pane shows tmux history, which would otherwise
+   * run copy-mode commands. Returns false if it has nowhere to put the text.
+   */
+  onHistoryInput?: (text: string) => boolean;
   /** Receives the selected text, cleaned for a note. */
   onSelectionChange?: (text: string) => void;
 }
@@ -159,6 +167,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
     onStateChange,
     onPaneChange,
     onHistoryNavigation,
+    onHistoryInput,
     onSelectionChange,
   }, ref) {
     const themeContext = useOptionalTheme();
@@ -194,6 +203,28 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
     useLayoutEffect(() => {
       historyNavigationRef.current = onHistoryNavigation;
     }, [onHistoryNavigation]);
+    const historyInputRef = useRef(onHistoryInput);
+    historyInputRef.current = onHistoryInput;
+    const historyTypingRef = useRef<HistoryTyping | null>(null);
+    const requestHistory = useCallback((
+      action: TerminalHistoryAction, onResult: LiveTerminalProps["onHistoryNavigation"],
+    ) => {
+      const socket = socketRef.current;
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      const requests = historyRequestsRef.current.get(socket) ?? [];
+      // The server replies in request order. Capture the callback now so an
+      // ACK cannot update a different session after the view switches.
+      requests.push({ action, onResult });
+      historyRequestsRef.current.set(socket, requests);
+      try {
+        socket.send(JSON.stringify({ type: "history", action }));
+        return true;
+      } catch {
+        requests.pop();
+        if (requests.length === 0) historyRequestsRef.current.delete(socket);
+        return false;
+      }
+    }, []);
     const browserCopyModeRef = useRef(browserCopyMode);
     const openFilePathRef = useRef(onOpenFilePath);
     const copySelectionActiveRef = useRef(false);
@@ -501,21 +532,12 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         return redrawRef.current?.() ?? false;
       },
       navigateHistory(action) {
-        const socket = socketRef.current;
-        if (socket?.readyState !== WebSocket.OPEN) return false;
-        const requests = historyRequestsRef.current.get(socket) ?? [];
-        // The server replies in request order. Capture the callback now so an
-        // ACK cannot update a different session after the view switches.
-        requests.push({ action, onResult: historyNavigationRef.current });
-        historyRequestsRef.current.set(socket, requests);
-        try {
-          socket.send(JSON.stringify({ type: "history", action }));
-          return true;
-        } catch {
-          requests.pop();
-          if (requests.length === 0) historyRequestsRef.current.delete(socket);
-          return false;
+        const sent = requestHistory(action, historyNavigationRef.current);
+        // Typing can follow before the reply does.
+        if (sent && (action === "page-up" || action === "line-up")) {
+          historyTypingRef.current?.setInHistory(true);
         }
+        return sent;
       },
       scrollApplication(direction, profile) {
         const socket = socketRef.current;
@@ -542,7 +564,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         terminalRef.current?.scrollToBottom();
         setAwayFromLive(false);
       },
-    }), []);
+    }), [requestHistory]);
 
     useEffect(() => {
       if (!hostRef.current) return;
@@ -820,6 +842,30 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       };
       redrawRef.current = redraw;
 
+      const sendInput = (data: string) => {
+        if (socketRef.current?.readyState === WebSocket.OPEN) {
+          socketRef.current.send(encoder.encode(data));
+        }
+      };
+      const historyTyping = new HistoryTyping({
+        request: (action, done) => {
+          const sent = requestHistory(action, (_action, result, inHistory) => {
+            if (!cancelled) done(result === "accepted" ? inHistory : undefined);
+          });
+          if (!sent) done(undefined);
+        },
+        stage: (text) => {
+          if (!historyInputRef.current?.(text)) return false;
+          // The draft has the keyboard now, so xterm misses this key's release
+          // and would ignore text dictated into the terminal later. Releasing
+          // Shift clears that state without taking the focus back.
+          terminal.textarea?.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift", keyCode: 16 }));
+          return true;
+        },
+        send: sendInput,
+      });
+      historyTypingRef.current = historyTyping;
+
       const settleSubmission = (id: string, accepted: boolean) => {
         const pending = pendingSubmissions.get(id);
         if (!pending) return;
@@ -828,6 +874,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         if (accepted) {
           terminal.scrollToBottom();
           setAwayFromLive(false);
+          historyTyping.setInHistory(false);
           historyNavigationRef.current?.("exit", "accepted");
         }
         pending.resolve(accepted);
@@ -852,6 +899,12 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         });
       };
 
+      // An earlier visit can leave a pane at the bottom of tmux history, and so
+      // can resizing one that is scrolled back. It looks live there but is frozen.
+      const leaveHistoryBottom = () => {
+        if (historyTyping.mayBeInHistory) requestHistory("settle", historyNavigationRef.current);
+      };
+
       const sendResize = () => {
         const socket = socketRef.current;
         if (socket?.readyState === WebSocket.OPEN) {
@@ -862,6 +915,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
           ) return;
           socket.send(JSON.stringify({ type: "resize", cols: terminal.cols, rows: terminal.rows }));
           lastResize = { socket, cols: terminal.cols, rows: terminal.rows };
+          leaveHistoryBottom();
         }
       };
 
@@ -897,6 +951,10 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       const onBrowserFocus = () => {
         sendViewFocus();
         scheduleFitAndResize();
+        // Another window or device may have scrolled this pane back meanwhile.
+        if (document.visibilityState === "visible" && document.hasFocus()) {
+          requestHistory("settle", historyNavigationRef.current);
+        }
       };
 
       let firstOutput = true;
@@ -967,6 +1025,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
               if (pending?.socket === socket && socketRef.current === socket) {
                 applicationScrollRequestsRef.current.delete(message.id);
                 window.clearTimeout(pending.timer);
+                if (message.type === "applicationScrollAck") historyTyping.setInHistory(false);
                 pending.resolve(message.type === "applicationScrollAck"
                   ? { status: "accepted", paneId: message.paneId || undefined }
                   : { status: "rejected", message: message.message || "Application scrolling is unavailable." });
@@ -978,11 +1037,16 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
                 requests.shift();
                 if (requests.length === 0) historyRequestsRef.current.delete(socket);
                 if (message.type === "historyAck") {
+                  historyTyping.setInHistory(message.inHistory === true || requests.some(
+                    ({ action }) => action === "page-up" || action === "line-up",
+                  ));
                   request.onResult?.(request.action, "accepted", message.inHistory);
                 } else request.onResult?.(request.action, "rejected");
               }
             } else if (message.type === "ready") {
               attempts = 0;
+              historyTyping.setInHistory(message.inHistory === true);
+              leaveHistoryBottom();
               sendViewFocus();
               onPaneChange(message.paneId || null);
               onStateChange("live");
@@ -1013,6 +1077,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
           if (socketRef.current === socket) socketRef.current = null;
           rejectPendingSubmissions();
           rejectHistoryRequests(socket);
+          historyTyping.setInHistory(false);
           if (!cancelled && !ended && event.code === 4004) {
             ended = true;
             onStateChange("disconnected");
@@ -1030,9 +1095,8 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
 
       const input = terminal.onData((data) => {
         if (suppressTerminalInput || ended) return;
-        if (socketRef.current?.readyState === WebSocket.OPEN) {
-          socketRef.current.send(encoder.encode(data));
-        }
+        if (historyInputRef.current && historyTyping.take(data)) return;
+        sendInput(data);
       });
       const scroll = terminal.onScroll(() => {
         const buffer = terminal.buffer.active;
@@ -1065,6 +1129,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
           scheduleFitAndResizeRef.current = null;
         }
         if (redrawRef.current === redraw) redrawRef.current = null;
+        if (historyTypingRef.current === historyTyping) historyTypingRef.current = null;
         copySelectionActiveRef.current = false;
         copyWheelRemainderRef.current = 0;
         terminalElement?.removeEventListener("copy", handleCopy, true);

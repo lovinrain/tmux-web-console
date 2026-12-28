@@ -162,6 +162,7 @@ async def test_terminal_history_validates_actions_uses_stable_id_and_nacks_witho
             {"type": "history", "action": "page-down"},
             {"type": "history", "action": "line-up"},
             {"type": "history", "action": "line-down"},
+            {"type": "history", "action": "settle"},
             {"type": "history", "action": "exit"},
         ]
         for request in requests:
@@ -182,6 +183,7 @@ async def test_terminal_history_validates_actions_uses_stable_id_and_nacks_witho
             {"type": "historyNack", "action": "page-down"},
             {"type": "historyAck", "action": "line-up", "inHistory": True},
             {"type": "historyNack", "action": "line-down"},
+            {"type": "historyAck", "action": "settle", "inHistory": True},
             {"type": "historyAck", "action": "exit", "inHistory": False},
         ]
         assert tmux.history_calls == [
@@ -189,6 +191,7 @@ async def test_terminal_history_validates_actions_uses_stable_id_and_nacks_witho
             (4321, "$1", "page-down"),
             (4321, "$1", "line-up"),
             (4321, "$1", "line-down"),
+            (4321, "$1", "settle"),
             (4321, "$1", "exit"),
         ]
         assert bridge.writes == []

@@ -110,6 +110,8 @@ export interface MemoDraftSource {
 export interface InputBarHandle {
   loadDraft: (text: string, source?: MemoDraftSource) => boolean;
   insertText: (text: string) => boolean;
+  /** Adds text typed in the terminal while it was scrolled back. */
+  appendTyping: (text: string) => boolean;
   replaceDraft: (text: string) => boolean;
   getDraft: () => string;
   focus: () => void;
@@ -309,6 +311,7 @@ type DraftStatus =
   | "idle"
   | "saved"
   | "loaded"
+  | "scrolled-back"
   | "sending"
   | "sent"
   | "sent-memo-cleanup-error"
@@ -446,6 +449,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   useImperativeHandle(ref, () => ({
     loadDraft: (text, source) => composerRef.current?.loadDraft(text, source) ?? false,
     insertText: (text) => composerRef.current?.insertText(text) ?? false,
+    appendTyping: (text) => composerRef.current?.appendTyping(text) ?? false,
     replaceDraft: (text) => composerRef.current?.replaceDraft(text) ?? false,
     getDraft: () => composerRef.current?.getDraft() ?? "",
     focus: () => composerRef.current?.focus(),
@@ -559,7 +563,12 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     const persisted = writeDraft(sessionName, value);
     setDraftLength(value.length);
     setDraftHasContent(Boolean(value.trim()));
-    setStatus(persisted ? (value ? nextStatus : "idle") : "storage-error");
+    setStatus((current) => {
+      if (!persisted) return "storage-error";
+      if (!value) return "idle";
+      // Keep explaining why the text is here while it is being finished.
+      return nextStatus === "saved" && current === "scrolled-back" ? current : nextStatus;
+    });
     onDraftChange?.(value);
     onDraftEdit?.(value);
     return persisted;
@@ -587,7 +596,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     return true;
   };
 
-  const insertText = (text: string): boolean => {
+  const insertText = (text: string, nextStatus: DraftStatus = "loaded"): boolean => {
     const textarea = textareaRef.current;
     if (!textarea || !text || composingRef.current || actionPendingRef.current) return false;
     const start = textarea.selectionStart ?? textarea.value.length;
@@ -596,10 +605,20 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     if (nextLength > MAX_DRAFT_LENGTH) return false;
     textarea.setRangeText(text, start, end, "end");
     memoSourceRef.current = null;
-    recordDraft(textarea.value, "loaded");
+    recordDraft(textarea.value, nextStatus);
     resizeTextarea(textarea);
     textarea.focus();
     return true;
+  };
+
+  const appendTyping = (text: string): boolean => {
+    const textarea = textareaRef.current;
+    if (!textarea) return false;
+    const draft = textarea.value;
+    textarea.setSelectionRange(draft.length, draft.length);
+    // Start a new line after an earlier draft, but not while typing goes on.
+    const separate = status !== "scrolled-back" && draft && !/\s$/.test(draft);
+    return insertText(separate ? `\n${text}` : text, "scrolled-back");
   };
 
   const replaceDraft = (text: string): boolean => {
@@ -620,6 +639,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
   useImperativeHandle(ref, () => ({
     loadDraft,
     insertText,
+    appendTyping,
     replaceDraft,
     getDraft: () => textareaRef.current?.value ?? initialDraft,
     focus: () => textareaRef.current?.focus(),
@@ -1050,6 +1070,8 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     statusText = "Writing this staged snapshot to the attached tmux PTY...";
   } else if (status === "loaded") {
     statusText = "Draft loaded locally. Memoranda, snippets, and console actions can stage text here; edit or send when ready.";
+  } else if (status === "scrolled-back") {
+    statusText = "You typed this while scrolled back, so it was kept here. Send it when ready.";
   } else if (status === "unconfirmed") {
     statusText = "Delivery was not confirmed. The draft is retained; check the terminal before retrying.";
   } else if (status === "queued") {
