@@ -20,6 +20,7 @@ from tmux_console.tmux import (
     CREATED_SESSION_FORMAT,
     FORMAT_FIELD_SEPARATOR,
     MAX_SESSION_NAME_LENGTH,
+    MAY_HAVE_HISTORY_PROMPT,
     OUTPUT_FIELD_SEPARATOR,
     PANE_FORMAT,
     PANE_FORMAT_FIELDS,
@@ -1077,12 +1078,20 @@ async def test_navigate_history_dispatches_in_the_exact_client_context(
             "Any",
             f"send-keys ; switch-client -T {table_name}",
         ],
+        ["bind-key", "-T", table_name, "C-c", f"switch-client -T {table_name}"],
         [
             "switch-client",
             "-c",
             "/dev/pts/7",
             "-T",
             table_name,
+            ";",
+            "if-shell",
+            "-F",
+            "-t",
+            "$7:",
+            MAY_HAVE_HISTORY_PROMPT,
+            "send-keys -K -c /dev/pts/7 C-c",
             ";",
             "send-keys",
             "-K",
@@ -1103,9 +1112,9 @@ async def test_navigate_history_dispatches_in_the_exact_client_context(
     ]
 
     assert tmux.calls[:3] == expected_calls[:3]
-    setup = [argument for call in expected_calls[3:10] for argument in [*call, ";"]][:-1]
+    setup = [argument for call in expected_calls[3:11] for argument in [*call, ";"]][:-1]
     assert tmux.calls[3] == setup
-    assert tmux.calls[4] == expected_calls[10]
+    assert tmux.calls[4] == expected_calls[11]
     cleanup = [
         ["unbind-key", "-q", "-a", "-T", table_name],
         *[["unbind-key", "-q", "-T", table, "User999"]

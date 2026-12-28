@@ -94,6 +94,17 @@ TERMINAL_HISTORY_ACTIONS = frozenset(
 )
 COPY_MODE_OR_LIVE = "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}"
 CANCEL_COPY_MODE = 'if-shell -F "#{==:#{pane_mode},copy-mode}" "send-keys -X cancel"'
+# Letters typed while a pane is scrolled back can open a tmux prompt, such as
+# "(goto line)". An open prompt takes every key its client receives, including
+# the private key that carries Muxdeck's own actions. Ctrl+C closes each kind of
+# prompt with emacs or vi status keys; Escape does not close a vi one.
+PROMPT_CLOSE_KEY = "C-c"
+# Only a scrolled-back window needs it. A tmux prefix is handled before any key
+# table, so leave prompts alone if Ctrl+C is the prefix.
+MAY_HAVE_HISTORY_PROMPT = (
+    "#{?#{m:*C-c*,#{prefix} #{prefix2}},,"
+    "#{P:#{?#{==:#{pane_mode},copy-mode},1,}}}"
+)
 STAGED_INPUT_TERMINATORS = {"none": b"", "enter": b"\r", "tab": b"\t"}
 APPLICATION_SCROLL_DIRECTIONS = frozenset({"up", "down"})
 APPLICATION_SCROLL_PROFILES = frozenset({"wheel", "alt-wheel", "claude", "codex"})
@@ -1618,6 +1629,14 @@ class TmuxClient:
                     "Any",
                     f"send-keys ; switch-client -T {table_name}",
                 ],
+                # Without a prompt to close, the key lands here and does nothing.
+                [
+                    "bind-key",
+                    "-T",
+                    table_name,
+                    PROMPT_CLOSE_KEY,
+                    f"switch-client -T {table_name}",
+                ],
             ])
             # -K makes tmux dispatch the private binding in this exact client's
             # command context, where active-pane resolves its independent pane.
@@ -1628,6 +1647,13 @@ class TmuxClient:
                     client_name,
                     "-T",
                     table_name,
+                    ";",
+                    "if-shell",
+                    "-F",
+                    "-t",
+                    f"{session_id}:",
+                    MAY_HAVE_HISTORY_PROMPT,
+                    f"send-keys -K -c {shlex.quote(client_name)} {PROMPT_CLOSE_KEY}",
                     ";",
                     "send-keys",
                     "-K",
