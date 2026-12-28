@@ -30,7 +30,21 @@ jobs:
           xcrun lipo "$app/Contents/MacOS/Muxdeck" -verify_arch arm64 x86_64
           plutil -lint "$app/Contents/Info.plist"
           test "$(plutil -extract MuxdeckServerURL raw -o - "$app/Contents/Info.plist")" = 'https://la.99818888.xyz/mux/'
-      - name: Smoke-test launch, server selection and window themes
+      - name: Set up Node.js for the native workspace test
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v6.1.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Stage the workspace frontend for the native menu test
+        run: |
+          set -euo pipefail
+          web="$RUNNER_TEMP/muxdeck-web"
+          mkdir "$web"
+          cp -R src package.json package-lock.json index.html tsconfig.json vite.config.ts "$web/"
+          cd "$web"
+          npm ci
+          npx --no-install vite build
+      - name: Smoke-test the Mac app and Control Window with WebKit
         run: |
           set -euo pipefail
           fixture="$RUNNER_TEMP/muxdeck-smoke"
@@ -38,7 +52,10 @@ jobs:
           ditto "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$smoke_app"
           plutil -replace MuxdeckServerURL -string 'http://127.0.0.1:57483/mux/' "$smoke_app/Contents/Info.plist"
           codesign --force --sign - "$smoke_app"
-          mkdir -p "$fixture/mux/session/example"
+          mkdir -p "$fixture/mux/session/example" "$fixture/mux/session/native" "$fixture/mux/api/sessions"
+          cp -R "$RUNNER_TEMP/muxdeck-web/dist/assets" "$fixture/mux/"
+          cp "$RUNNER_TEMP/muxdeck-web/dist/index.html" "$fixture/mux/session/native/index.html"
+          cp desktop/macos/tests/sessions.json "$fixture/mux/api/sessions/index.html"
           cp desktop/macos/tests/window-theme.html "$fixture/mux/index.html"
           cp "$fixture/mux/index.html" "$fixture/mux/session/example/index.html"
           printf '<meta http-equiv="refresh" content="0;url=/mux/session/example/">\n' > "$fixture/index.html"

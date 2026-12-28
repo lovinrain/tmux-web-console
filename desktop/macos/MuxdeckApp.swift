@@ -154,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     ) -> BrowserWindow {
         let browser = BrowserWindow(server: server, presentation: presentation,
                                     controlWindow: controlWindow,
-                                    configuration: configuration ?? WKWebViewConfiguration(), app: self)
+                                    configuration: configuration, app: self)
         browsers.append(browser)
         if let url { browser.webView.load(URLRequest(url: url)) }
         browser.window.makeKeyAndOrderFront(nil)
@@ -237,35 +237,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             members.first(where: { !$0.presentation.isNavigator })?.window.makeKeyAndOrderFront(nil)
             return
         }
-        guard browser.canSplit else { return }
+        split(browser)
+    }
+
+    private func split(_ browser: BrowserWindow) {
+        guard browser.presentation.pair == nil, browser.canSplit else { return }
         if let tabGroup = browser.window.tabGroup, tabGroup.windows.count > 1 {
             tabGroup.removeWindow(browser.window)
             browser.window.makeKeyAndOrderFront(nil)
         }
         let pair = UUID()
         browser.setPresentation(.sessions(pair), controlWindow: useControlWindow)
-        if useControlWindow { browser.openControlWindow(pair: pair) }
-        else { openNavigator(for: browser, pair: pair) }
+        browser.openPairedNavigator(pair: pair)
     }
 
     @objc private func toggleControlWindow(_ sender: Any?) {
-        setUseControlWindow(!useControlWindow)
+        guard let browser = currentBrowser else { return }
+        // The menu acts on the visible layout. A previous join or a server
+        // fallback can leave the preference on with no Control Window open.
+        setUseControlWindow(currentNavigator?.isControlWindow != true, opening: browser)
     }
 
-    func setUseControlWindow(_ enabled: Bool) {
-        guard enabled != useControlWindow else { return }
+    func setUseControlWindow(_ enabled: Bool, opening browser: BrowserWindow? = nil) {
         preferences.set(enabled, forKey: Self.controlWindowKey)
         for session in browsers where !session.presentation.isNavigator {
             guard let pair = session.presentation.pair else { continue }
             let navigator = browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
             session.setPresentation(.sessions(pair), controlWindow: enabled)
             if enabled && navigator?.hasSessionOpener != true {
-                session.openControlWindow(pair: pair)
+                session.openPairedNavigator(pair: pair)
             } else if let navigator {
                 navigator.setPresentation(.navigator(pair), controlWindow: enabled)
+                if enabled && browser?.presentation.pair == pair {
+                    navigator.revealControlWindow()
+                }
             } else {
                 openNavigator(for: session, pair: pair)
             }
+        }
+        if enabled, let browser, browser.presentation.pair == nil {
+            split(browser)
         }
     }
 
@@ -275,13 +286,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard browsers.contains(browser), browser.presentation.pair == pair,
               let url = browser.webView.url else { return nil }
         let previous = browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
-        let control = configuration != nil
-        if !control {
-            if useControlWindow { browser.setPresentation(.sessions(pair)) }
-            if let previous { return previous }
+        let control = configuration != nil && useControlWindow
+        let fallback = configuration == nil && useControlWindow
+        if fallback { browser.setPresentation(.sessions(pair)) }
+        if configuration == nil, let previous {
+            if fallback { previous.showControlWindowUnavailable() }
+            return previous
         }
         // WebKit loads a popup's URL itself. Loading it twice would discard its opener.
-        let navigator = openWindow(server: browser.server, url: control ? nil : url,
+        let navigator = openWindow(server: browser.server, url: configuration != nil ? nil : url,
                                    presentation: .navigator(pair), controlWindow: control,
                                    configuration: configuration)
         let other = browser.window.screen.flatMap { current in NSScreen.screens.first { $0 !== current } }
@@ -298,6 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             navigator.setNavigatorTextSize(previous.navigatorTextSize)
             previous.window.close()
         }
+        if fallback { navigator.showControlWindowUnavailable() }
         return navigator
     }
 
@@ -350,9 +364,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc private func openSettings(_ sender: Any?) {
+        let browser = currentBrowser
         let alert = NSAlert()
         alert.messageText = "Workspace Windows"
-        alert.informativeText = "When splitting a workspace, move Session Controls and Staged Input into the same window as the Navigator."
+        alert.informativeText = "Show Session Controls and Staged Input with the Navigator. Turning this on opens the Control Window for the current workspace and enables it for future splits."
         let controlWindow = NSButton(checkboxWithTitle: "Use Control Window", target: nil, action: nil)
         controlWindow.state = useControlWindow ? .on : .off
         let hint = NSTextField(wrappingLabelWithString: "Show Navigator or Control Window shortcut\nPress Command with a letter or number. You can add other modifiers.")
@@ -388,7 +403,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         defer { if let monitor { NSEvent.removeMonitor(monitor) } }
         if alert.runModal() == .alertFirstButtonReturn {
             setNavigatorShortcut(key: shortcut.key, modifiers: shortcut.modifiers)
-            setUseControlWindow(controlWindow.state == .on)
+            if (controlWindow.state == .on) != useControlWindow {
+                setUseControlWindow(controlWindow.state == .on, opening: browser)
+            }
         }
     }
 
@@ -431,8 +448,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return currentNavigator != nil
         }
         if item.action == #selector(toggleControlWindow(_:)) {
-            item.state = useControlWindow ? .on : .off
-            return true
+            item.state = currentNavigator?.isControlWindow == true ? .on : .off
+            return currentNavigator != nil || currentBrowser?.canSplit == true
         }
         if item.action == #selector(selectNavigatorTextSize(_:)) {
             let navigator = currentNavigator

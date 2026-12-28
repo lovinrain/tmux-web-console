@@ -228,45 +228,90 @@ struct MacAppSmoke {
               let split = menu.item(withTitle: "Split Workspace Across Windows") else {
             fatalError("Missing workspace split or Control Window option")
         }
-        precondition(!delegate.useControlWindow && delegate.validateMenuItem(option) && option.state == .off)
-        delegate.setUseControlWindow(true)
-        precondition(delegate.validateMenuItem(option) && option.state == .on)
-        precondition(AppDelegate(server: server, preferences: preferences).useControlWindow)
-
-        let url = URL(string: "session/example/", relativeTo: server.url)!.absoluteURL
+        precondition(!delegate.useControlWindow)
+        let url = URL(string: "session/native/?tab=native", relativeTo: server.url)!.absoluteURL
         let session = delegate.openWindow(server: server, url: url)
-        await waitFor("the Control Window workspace to load") {
+        await waitFor("the workspace to load") {
             session.canSplit && session.windowTheme != nil && app.keyWindow === session.window
         }
+        await waitForPage(session.webView, "the inline composer", """
+            window.muxdeckNativeWindow.supportsControlWindow &&
+            document.querySelector('.console-header h1')?.textContent === 'native' &&
+            !!document.querySelector('.staged-composer textarea')
+            """)
+        let draft = """
+            const editor = document.querySelector('.staged-composer textarea');
+            editor.value = 'Keep my draft';
+            editor.dispatchEvent(new Event('input', { bubbles: true }));
+            """
+        _ = try? await session.webView.evaluateJavaScript(draft)
+        precondition(delegate.validateMenuItem(option) && option.state == .off)
+
+        // Start from an ordinary split, just as a previous Navigator user would.
         precondition(app.sendAction(split.action!, to: split.target, from: split))
-        await waitFor("the paired Control Window to open") {
-            app.keyWindow?.title == "Control Window — Muxdeck smoke test"
+        await waitFor("the ordinary Navigator to open") {
+            app.keyWindow?.title == "Navigator — native"
         }
         guard let companion = app.keyWindow, let view = companion.contentView as? WKWebView else {
-            fatalError("The Control Window must contain a web view")
+            fatalError("The Navigator must contain a web view")
         }
-        let linked = try? await view.evaluateJavaScript("""
-            window.muxdeckDesktopWindow.view === 'navigation' && window.muxdeckDesktopWindow.controlWindow &&
-            window.opener.muxdeckDesktopWindow.controlWindow && window.opener.muxdeckDesktopWindow.view === 'sessions' &&
-            window.opener.muxdeckDesktopWindow.pair === window.muxdeckDesktopWindow.pair
+        await waitForPage(view, "the original Navigator layout", """
+            !!document.querySelector('.desktop-workspace-navigation') &&
+            !document.querySelector('.desktop-control-panel') &&
+            window.opener?.muxdeckDesktopWindow?.pair === window.muxdeckDesktopWindow.pair
             """)
-        precondition(linked as? Bool == true, "The Control Window needs its own same-origin sessions opener")
+        let controlVisible = """
+            !!document.querySelector('.desktop-control-panel[data-ready] .console-header')?.offsetHeight &&
+            document.querySelector('.staged-composer textarea')?.value === 'Keep my draft' &&
+            !!document.querySelector('.staged-composer textarea')?.offsetHeight &&
+            !window.opener.document.querySelector('.console-header, .staged-composer') &&
+            !!window.opener.document.querySelector('.terminal-view') && !document.querySelector('.terminal-view')
+            """
+        precondition(app.sendAction(option.action!, to: option.target, from: option))
+        await waitForPage(view, "the Navigator menu to move the controls and draft in place", controlVisible)
+        precondition(app.keyWindow === companion && companion.title.hasPrefix("Control Window — "))
         precondition(companion.contentMinSize.width / view.pageZoom > 640)
+        precondition(delegate.validateMenuItem(option) && option.state == .on)
+        precondition(AppDelegate(server: server, preferences: preferences).useControlWindow)
         menu.update()
         precondition(menu.item(withTitle: "Show Control Window")?.isEnabled == true)
         precondition(menu.item(withTitle: "Keep Control Window on Top")?.isEnabled == true)
         precondition(app.sendAction(option.action!, to: option.target, from: option))
+        await waitForPage(session.webView, "the draft to return when the option is off", """
+            !!document.querySelector('.console-header')?.offsetHeight &&
+            document.querySelector('.staged-composer textarea')?.value === 'Keep my draft'
+            """)
         precondition(!delegate.useControlWindow && companion.title.hasPrefix("Navigator — "))
         precondition(companion.contentMinSize.width == 360)
-        let classic = try? await view.evaluateJavaScript("!('controlWindow' in window.muxdeckDesktopWindow)")
-        precondition(classic as? Bool == true)
-        delegate.setUseControlWindow(true)
-        precondition(companion.title.hasPrefix("Control Window — ") && session.presentation.pair != nil)
+        companion.miniaturize(nil)
+        await waitFor("the Navigator to minimize") { companion.isMiniaturized }
+        session.window.makeKeyAndOrderFront(nil)
+        await waitFor("the sessions window to regain focus") { app.keyWindow === session.window }
+        precondition(app.sendAction(option.action!, to: option.target, from: option))
+        await waitFor("the Control Window to come forward") {
+            app.keyWindow === companion && !companion.isMiniaturized
+        }
+        await waitForPage(view, "the active session controls after restoring", controlVisible)
         companion.close()
+        session.window.makeKeyAndOrderFront(nil)
+        await waitFor("a combined workspace after closing the Control Window") {
+            session.presentation.pair == nil && app.keyWindow === session.window
+        }
+
+        // Even if Settings still defaults to on, the combined window has no
+        // Control Window. One click must open it immediately.
+        precondition(delegate.useControlWindow && delegate.validateMenuItem(option) && option.state == .off)
+        precondition(app.sendAction(option.action!, to: option.target, from: option))
+        await waitFor("the menu to split a combined workspace directly") {
+            app.keyWindow?.title == "Control Window — native"
+        }
+        guard let opened = app.keyWindow?.contentView as? WKWebView else { fatalError("Missing Control Window") }
+        await waitForPage(opened, "the controls and draft in the new window", controlVisible)
+        opened.window?.close()
         precondition(session.presentation.pair == nil)
         session.window.close()
 
-        let legacyURL = URL(string: "?legacy", relativeTo: url)!.absoluteURL
+        let legacyURL = URL(string: "session/example/?legacy", relativeTo: server.url)!.absoluteURL
         let legacy = delegate.openWindow(server: server, url: legacyURL)
         await waitFor("the older server fixture") {
             legacy.canSplit && legacy.windowTheme != nil && app.keyWindow === legacy.window
@@ -275,6 +320,8 @@ struct MacAppSmoke {
         await waitFor("a normal Navigator on an older frontend") {
             app.keyWindow?.title == "Navigator — Muxdeck smoke test"
         }
+        precondition(app.keyWindow?.subtitle.contains("Control Window unavailable") == true)
+        precondition(delegate.validateMenuItem(option) && option.state == .off)
         app.keyWindow?.close()
         precondition(legacy.presentation.pair == nil)
         legacy.window.close()
@@ -329,6 +376,15 @@ struct MacAppSmoke {
             app.keyWindow !== customWindow && app.keyWindow?.subtitle == customURL
         }
         print("The Server shortcuts open separate windows and the custom address is remembered.")
+    }
+
+    @MainActor private static func waitForPage(_ view: WKWebView, _ name: String, _ script: String) async {
+        for _ in 0..<150 {
+            let value = try? await view.evaluateJavaScript(script)
+            if value as? Bool == true { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        fatalError("Timed out waiting for \(name)")
     }
 
     @MainActor private static func waitFor(_ name: String, condition: () -> Bool) async {

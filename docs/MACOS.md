@@ -71,11 +71,17 @@ workspace windows.
 
 ### Put session controls and staged input on the second display
 
-The default split keeps the header and staged input with the terminal. To
-move both to the Navigator, open **Muxdeck → Settings…** (⌘,), check
-**Use Control Window**, and choose **Save**. **Window → Use Control Window**
-toggles the same setting. It applies to open splits and is remembered across
-launches. A combined window stays combined until you split it with ⇧⌘D.
+In a workspace session or pane view, choose **Window → Use Control Window**.
+From a combined window, this opens both windows immediately. If you already
+have a Navigator, it becomes the Control Window in place. A checkmark means
+the current workspace is using the Control Window. Choose the command again
+to return to a Navigator-only split.
+
+**Muxdeck → Settings…** (⌘,) remembers your choice across launches. The
+default is off, so ⇧⌘D still opens a Navigator by itself. Turning the setting
+on and saving it applies to open splits and opens the Control Window for the
+current workspace. From the dashboard, Settings sets the default for future
+splits. Joining a workspace leaves the saved preference intact.
 
 With the setting on, the **Control Window** contains the Navigator tree,
 the selected session's controls, and a larger staged editor. The other
@@ -85,14 +91,13 @@ sends to the selected session through its existing terminal connection.
 The Control Window opens on the other display when available.
 
 Use **Window → Show Control Window** or the existing Navigator shortcut to
-bring it forward. **Keep Control Window on Top** pins it. Turn the setting
-off to return the controls and draft to the sessions window while keeping
-the Navigator separate. Joining or closing a window still restores one
-combined view.
+bring it forward. **Keep Control Window on Top** pins it. Joining or closing
+a window restores one combined view.
 
-This option requires Muxdeck.app 0.1.7 or later and a server with Control
-Window support. Earlier apps keep the original split. With an older frontend
-that supports only the Navigator, the app falls back to that layout.
+Use Muxdeck.app 0.1.8 or later for the one-click command. If the Navigator
+says **Control Window unavailable**, reload the sessions window (⌘R) and
+try the command again. A server with an older frontend can still use the
+original Navigator split.
 
 ## Set the Navigator text size
 

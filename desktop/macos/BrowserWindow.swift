@@ -23,35 +23,36 @@ private final class WindowThemeMessageHandler: NSObject, WKScriptMessageHandler 
 
 @MainActor
 final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    private static let workspaceSize = NSSize(width: 1180, height: 820)
     let server: MuxdeckServer
     let window: NSWindow
     let webView: WKWebView
     private(set) var presentation: WorkspaceWindow
     private(set) var isControlWindow = false
     let hasSessionOpener: Bool
-    private var openingControlPair: UUID?
+    private var openingNavigatorPair: UUID?
     private(set) var windowTheme: WindowTheme?
     private let windowID = UUID()
     private weak var app: AppDelegate?
     private var titleObservation: NSKeyValueObservation?
 
     init(server: MuxdeckServer, presentation: WorkspaceWindow, controlWindow: Bool,
-         configuration: WKWebViewConfiguration, app: AppDelegate) {
+         configuration providedConfiguration: WKWebViewConfiguration?, app: AppDelegate) {
+        let configuration = providedConfiguration ?? WKWebViewConfiguration()
         self.server = server
         self.presentation = presentation
-        self.hasSessionOpener = controlWindow
+        self.hasSessionOpener = presentation.isNavigator && providedConfiguration != nil
         self.app = app
         // A popup gets its own scripts while sharing the opener's website data store.
         configuration.userContentController = WKUserContentController()
         let size = presentation.isNavigator && !controlWindow
-            ? NSSize(width: 680, height: 720) : NSSize(width: 1180, height: 820)
+            ? NSSize(width: 680, height: 720) : Self.workspaceSize
         window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         window.isReleasedWhenClosed = false
         window.collectionBehavior = .fullScreenPrimary
-        window.subtitle = server.url.absoluteString
         window.contentView = webView
         window.initialFirstResponder = webView
         window.delegate = self
@@ -81,8 +82,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         }
         self.presentation = presentation
         isControlWindow = presentation.isNavigator && controlWindow
+        window.subtitle = server.url.absoluteString
         updateMinimumSize()
-        if !controlWindow { openingControlPair = nil }
+        if presentation.pair != openingNavigatorPair { openingNavigatorPair = nil }
         window.tabbingIdentifier = presentation.pair == nil ? "Muxdeck" : windowID.uuidString
         window.tabbingMode = presentation.pair == nil ? .automatic : .disallowed
         let script = presentation.script(controlWindow: controlWindow)
@@ -100,28 +102,47 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         updateTitle()
     }
 
-    // Only this opt-in split uses an opener. Both pages must share a WebKit
-    // browsing context so the live console can render into the Navigator.
-    func openControlWindow(pair: UUID) {
-        guard openingControlPair == nil else { return }
-        guard canSplit else {
+    // Establish the opener while splitting, even in the default Navigator
+    // layout. A later toggle can then move the controls without opening a
+    // popup from a background window or discarding the user's Navigator.
+    func openPairedNavigator(pair: UUID) {
+        guard openingNavigatorPair == nil else { return }
+        guard let url = webView.url, server.isWorkspacePage(url) else {
             app?.openNavigator(for: self, pair: pair)
             return
         }
-        openingControlPair = pair
+        openingNavigatorPair = pair
         webView.evaluateJavaScript("""
             window.muxdeckNativeWindow?.supportsControlWindow === true &&
                 window.muxdeckDesktopWindow?.pair === '\(pair.uuidString)' &&
                 window.open(window.location.href, '_blank') !== null
             """) { [weak self] _, _ in
-            guard let self, self.openingControlPair == pair else { return }
+            guard let self, self.openingNavigatorPair == pair else { return }
             // Older frontends and blocked popups keep the original split.
-            self.openingControlPair = nil
+            self.openingNavigatorPair = nil
             self.app?.openNavigator(for: self, pair: pair)
         }
     }
 
     var navigatorTextSize: Int { Int((webView.pageZoom * 100).rounded()) }
+
+    func showControlWindowUnavailable() {
+        window.subtitle = "Control Window unavailable. Reload the sessions window or update the server."
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func revealControlWindow() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if let screen = window.screen, !window.styleMask.contains(.fullScreen) {
+            let frame = window.frame
+            let preferred = window.frameRect(forContentRect: NSRect(origin: .zero, size: Self.workspaceSize))
+            let width = min(screen.visibleFrame.width, max(frame.width, preferred.width))
+            let height = min(screen.visibleFrame.height, max(frame.height, preferred.height))
+            let expanded = NSRect(x: frame.minX, y: frame.maxY - height, width: width, height: height)
+            window.setFrame(window.constrainFrameRect(expanded, to: screen), display: true)
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
 
     func setNavigatorTextSize(_ size: Int) {
         webView.pageZoom = Double(size) / 100
@@ -199,9 +220,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
-        if let pair = openingControlPair, presentation.pair == pair,
+        if let pair = openingNavigatorPair, presentation.pair == pair,
            action.sourceFrame.isMainFrame, server.isWorkspacePage(url), url == webView.url {
-            openingControlPair = nil
+            openingNavigatorPair = nil
             return app?.openNavigator(for: self, pair: pair, configuration: configuration)?.webView
         }
         if url.absoluteString == "about:blank" || server.contains(url) {
