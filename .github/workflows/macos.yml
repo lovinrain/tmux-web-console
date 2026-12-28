@@ -52,10 +52,11 @@ jobs:
           ditto "$RUNNER_TEMP/muxdeck-macos/Muxdeck.app" "$smoke_app"
           plutil -replace MuxdeckServerURL -string 'http://127.0.0.1:57483/mux/' "$smoke_app/Contents/Info.plist"
           codesign --force --sign - "$smoke_app"
-          mkdir -p "$fixture/mux/session/example" "$fixture/mux/session/native" "$fixture/mux/api/sessions"
+          mkdir -p "$fixture/mux/session/example" "$fixture/mux/session/native" "$fixture/mux/api/sessions" "$fixture/mux/api/workspaces"
           cp -R "$RUNNER_TEMP/muxdeck-web/dist/assets" "$fixture/mux/"
           cp "$RUNNER_TEMP/muxdeck-web/dist/index.html" "$fixture/mux/session/native/index.html"
           cp desktop/macos/tests/sessions.json "$fixture/mux/api/sessions/index.html"
+          cp desktop/macos/tests/workspace.json "$fixture/mux/api/workspaces/paired"
           cp desktop/macos/tests/window-theme.html "$fixture/mux/index.html"
           cp "$fixture/mux/index.html" "$fixture/mux/session/example/index.html"
           printf '<meta http-equiv="refresh" content="0;url=/mux/session/example/">\n' > "$fixture/index.html"
@@ -91,7 +92,7 @@ jobs:
           cp "$smoke_app/Contents/Info.plist" "$test_app/Contents/Info.plist"
           plutil -replace CFBundleIdentifier -string 'io.github.lovinrain.Muxdeck.MacAppTest' "$test_app/Contents/Info.plist"
           test_binary="$test_app/Contents/MacOS/Muxdeck"
-          xcrun swiftc -target "$(uname -m)-apple-macos13.0" -parse-as-library \
+          xcrun swiftc -target "$(uname -m)-apple-macos13.0" -parse-as-library -O \
             desktop/macos/MuxdeckApp.swift desktop/macos/BrowserWindow.swift \
             desktop/macos/tests/MacAppSmoke.swift -o "$test_binary" \
             -D MUXDECK_MAC_APP_TEST

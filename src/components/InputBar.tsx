@@ -41,7 +41,7 @@ import {
   transferHasFiles,
   type SessionAttachmentUploader,
 } from "../attachments";
-import { CTRL_END_SEQUENCE, END_SEQUENCE, type TerminalSubmissionTerminator } from "../terminalInput";
+import { CLEAR_TERMINAL_INPUT_SEQUENCE, CTRL_END_SEQUENCE, END_SEQUENCE, type TerminalSubmissionTerminator } from "../terminalInput";
 import { ScrollControlIcon } from "./ScrollControlIcon";
 import { ScrollButton } from "./ScrollButton";
 import {
@@ -63,6 +63,9 @@ interface InputBarProps {
   enabled: boolean;
   composerVisible?: boolean;
   composerTarget?: HTMLElement | null;
+  composerOnly?: boolean;
+  onDraftEdit?: (value: string) => void;
+  onClearTerminal?: () => Promise<boolean>;
   shortcutsVisible?: boolean;
   shortcutPanelHeader?: ReactNode;
   additionalShortcuts?: ReactNode;
@@ -132,7 +135,6 @@ const PAGE_DOWN_SEQUENCE = "\x1b[6~";
 // tmux is attached as xterm-256color, so send the keys an xterm keyboard sends
 // and let tmux re-encode them for whatever the pane is running.
 const HOME_SEQUENCE = "\x1b[H";
-const CLEAR_TERMINAL_INPUT_SEQUENCE = "\x01\x0b";
 
 const ESSENTIAL_KEYS: TerminalKey[] = [
   { label: "Esc", data: "\x1b" },
@@ -452,6 +454,8 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     sendKeepingView: () => composerRef.current?.sendKeepingView() ?? Promise.resolve(false),
   }), []);
 
+  const composer = <SessionComposer key={props.sessionName} {...props} ref={composerRef} />;
+  if (props.composerOnly) return composer;
   return (
     <section
       id={props.dockId}
@@ -461,7 +465,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
     >
       {props.shortcutPanelHeader}
       {/* Drafts and pending uploads belong to one session; shortcut controls stay mounted. */}
-      <SessionComposer key={props.sessionName} {...props} ref={composerRef} />
+      {composer}
       <TerminalInputShortcuts {...props} onPaste={() => void composerRef.current?.pasteClipboard()} />
     </section>
   );
@@ -474,6 +478,8 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
   enabled,
   composerVisible = true,
   composerTarget = null,
+  onDraftEdit,
+  onClearTerminal,
   mobileDistractionFree = false,
   onToggleMobileDistractionFree,
   onSend,
@@ -556,6 +562,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     setDraftHasContent(Boolean(value.trim()));
     setStatus(persisted ? (value ? nextStatus : "idle") : "storage-error");
     onDraftChange?.(value);
+    onDraftEdit?.(value);
     return persisted;
   };
 
@@ -1008,6 +1015,10 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
 
   const clearTerminalInput = () => {
     if (!enabled || actionPendingRef.current) return;
+    if (onClearTerminal) {
+      void onClearTerminal().then((ok) => { if (ok) setStatus("terminal-cleared"); });
+      return;
+    }
     if (onSend(CLEAR_TERMINAL_INPUT_SEQUENCE)) setStatus("terminal-cleared");
   };
 

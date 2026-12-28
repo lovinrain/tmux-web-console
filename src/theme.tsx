@@ -149,7 +149,9 @@ export function ThemeProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     applyTheme(theme, palette);
     storeTheme(theme, palettes);
-    window.muxdeckNativeWindow?.reportTheme({ selected: palette, choices: WINDOW_THEME_CHOICES });
+    window.muxdeckNativeWindow?.reportTheme({
+      selected: palette, choices: WINDOW_THEME_CHOICES, nativeControls: true,
+    });
   }, [theme, palette, palettes]);
 
   useEffect(() => {

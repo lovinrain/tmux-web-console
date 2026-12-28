@@ -19,7 +19,7 @@ enum WorkspaceWindow {
     }
 
     func script(controlWindow: Bool) -> String {
-        let option = controlWindow ? ", controlWindow: true" : ""
+        let option = controlWindow ? ", nativeControls: true" : ""
         let value = pair.map { "{view: '\(isNavigator ? "navigation" : "sessions")', pair: '\($0.uuidString)'\(option)}" } ?? "null"
         return "window.muxdeckDesktopWindow = \(value); window.dispatchEvent(new Event('muxdeck-desktop-window'));"
     }
@@ -154,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     ) -> BrowserWindow {
         let browser = BrowserWindow(server: server, presentation: presentation,
                                     controlWindow: controlWindow,
-                                    configuration: configuration, app: self)
+                                    configuration: configuration ?? WKWebViewConfiguration(), app: self)
         browsers.append(browser)
         if let url { browser.webView.load(URLRequest(url: url)) }
         browser.window.makeKeyAndOrderFront(nil)
@@ -241,14 +241,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func split(_ browser: BrowserWindow) {
-        guard browser.presentation.pair == nil, browser.canSplit else { return }
+        guard browser.presentation.pair == nil, browser.canSplit, let url = browser.webView.url else { return }
         if let tabGroup = browser.window.tabGroup, tabGroup.windows.count > 1 {
             tabGroup.removeWindow(browser.window)
             browser.window.makeKeyAndOrderFront(nil)
         }
         let pair = UUID()
         browser.setPresentation(.sessions(pair), controlWindow: useControlWindow)
-        browser.openPairedNavigator(pair: pair)
+        let navigator = openWindow(server: browser.server, url: url, presentation: .navigator(pair),
+                                   controlWindow: useControlWindow)
+        if let screen = browser.window.screen,
+           let other = NSScreen.screens.first(where: { $0 !== screen }) {
+            let area = other.visibleFrame.insetBy(dx: 24, dy: 24)
+            let size = navigator.window.frame.size
+            navigator.window.setFrame(NSRect(
+                x: area.minX, y: area.maxY - min(size.height, area.height),
+                width: min(size.width, area.width), height: min(size.height, area.height)
+            ), display: true)
+        }
     }
 
     @objc private func toggleControlWindow(_ sender: Any?) {
@@ -260,19 +270,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func setUseControlWindow(_ enabled: Bool, opening browser: BrowserWindow? = nil) {
         preferences.set(enabled, forKey: Self.controlWindowKey)
-        for session in browsers where !session.presentation.isNavigator {
-            guard let pair = session.presentation.pair else { continue }
-            let navigator = browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
-            session.setPresentation(.sessions(pair), controlWindow: enabled)
-            if enabled && navigator?.hasSessionOpener != true {
-                session.openPairedNavigator(pair: pair)
-            } else if let navigator {
-                navigator.setPresentation(.navigator(pair), controlWindow: enabled)
-                if enabled && browser?.presentation.pair == pair {
-                    navigator.revealControlWindow()
-                }
-            } else {
-                openNavigator(for: session, pair: pair)
+        for member in browsers where member.presentation.pair != nil {
+            member.setPresentation(member.presentation, controlWindow: enabled)
+            if enabled && member.isControlWindow && browser?.presentation.pair == member.presentation.pair {
+                member.revealControlWindow()
             }
         }
         if enabled, let browser, browser.presentation.pair == nil {
@@ -280,39 +281,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
-    @discardableResult
-    func openNavigator(for browser: BrowserWindow, pair: UUID,
-                       configuration: WKWebViewConfiguration? = nil) -> BrowserWindow? {
-        guard browsers.contains(browser), browser.presentation.pair == pair,
-              let url = browser.webView.url else { return nil }
-        let previous = browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
-        let control = configuration != nil && useControlWindow
-        let fallback = configuration == nil && useControlWindow
-        if fallback { browser.setPresentation(.sessions(pair)) }
-        if configuration == nil, let previous {
-            if fallback { previous.showControlWindowUnavailable() }
-            return previous
+    func controlPeer(of browser: BrowserWindow) -> BrowserWindow? {
+        guard browser.usingControls, let pair = browser.presentation.pair, browsers.contains(browser) else { return nil }
+        return browsers.first {
+            $0.usingControls && $0.presentation.pair == pair &&
+                $0.presentation.isNavigator != browser.presentation.isNavigator && $0.server.url == browser.server.url
         }
-        // WebKit loads a popup's URL itself. Loading it twice would discard its opener.
-        let navigator = openWindow(server: browser.server, url: configuration != nil ? nil : url,
-                                   presentation: .navigator(pair), controlWindow: control,
-                                   configuration: configuration)
-        let other = browser.window.screen.flatMap { current in NSScreen.screens.first { $0 !== current } }
-        if let screen = previous?.window.screen ?? other {
-            let area = screen.visibleFrame.insetBy(dx: 24, dy: 24)
-            let size = navigator.window.frame.size
-            navigator.window.setFrame(NSRect(
-                x: area.minX, y: area.maxY - min(size.height, area.height),
-                width: min(size.width, area.width), height: min(size.height, area.height)
-            ), display: true)
-        }
-        if let previous {
-            navigator.window.level = previous.window.level
-            navigator.setNavigatorTextSize(previous.navigatorTextSize)
-            previous.window.close()
-        }
-        if fallback { navigator.showControlWindowUnavailable() }
-        return navigator
     }
 
     @objc private func reload(_ sender: Any?) {

@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { renderInControlWindow } from "../desktopControlWindow";
+import type { DesktopWindow } from "../desktopWindow";
+import { useNativeControls } from "../useNativeControls";
 import {
   BASE_PATH,
   copySession,
@@ -68,7 +70,7 @@ import {
 } from "../headerOverflow";
 import { paneKind } from "../sessionDashboardModel";
 import { sessionReadyIdentity } from "../sessionReadyAttention";
-import { CTRL_END_SEQUENCE, END_SEQUENCE } from "../terminalInput";
+import { CTRL_END_SEQUENCE, END_SEQUENCE, type TerminalSubmissionTerminator } from "../terminalInput";
 import { resolveTerminalFileLinkPath } from "../terminalFileLinks";
 import {
   SHORTCUT_ACTION_EVENT,
@@ -153,6 +155,7 @@ import "./ConsoleHeaderCompact.css";
 interface ConsoleScreenProps {
   openFreshSession?: boolean;
   controlTarget?: HTMLElement | null;
+  nativeWindow?: DesktopWindow & { workspaceId: string | null };
   sessionName: string;
   embedded?: boolean;
   ephemeral?: boolean;
@@ -771,6 +774,7 @@ export function ConsoleScreen({
   sessionName,
   openFreshSession = false,
   controlTarget: controlPanel = null,
+  nativeWindow,
   embedded = false,
   ephemeral = false,
   instanceId,
@@ -956,7 +960,7 @@ export function ConsoleScreen({
     message: string;
   } | null>(null);
   const [workspaceTransferOpen, setWorkspaceTransferOpen] = useState(false);
-  const [ignoreSize, setIgnoreSize] = useState(false);
+  const [localIgnoreSize, setIgnoreSize] = useState(false);
   const [localBarVisibility, setLocalBarVisibility] = useState(
     DEFAULT_CONSOLE_BAR_VISIBILITY,
   );
@@ -1063,13 +1067,26 @@ export function ConsoleScreen({
     && renameWarning.sessionId === session?.id
     ? renameWarning
     : null;
-  const connection = connectionSnapshot.sessionName === sessionName
+  const localConnection = connectionSnapshot.sessionName === sessionName
     ? connectionSnapshot.state
     : "connecting";
-  const heldView = useHeldTerminalView(terminalRef, JSON.stringify([
-    workspaceId, sessionName, session?.id, session?.created,
+  const terminalIdentity = JSON.stringify([
+    nativeWindow ? nativeWindow.workspaceId : workspaceId, sessionName, session?.id, session?.created,
     session?.serverStarted, session?.serverPid, pane?.id,
-  ]), connection === "live" && !forkSync?.views?.paused);
+  ]);
+  const heldView = useHeldTerminalView(terminalRef, terminalIdentity, localConnection === "live" && !forkSync?.views?.paused);
+  const native = useNativeControls(nativeWindow, session ? terminalIdentity : null, {
+    input: inputBarRef, terminal: terminalRef, keepView: heldView.submitKeepingView,
+    connection: forkSync?.views?.paused ? "disconnected" : localConnection,
+    ignoreSize: localIgnoreSize, setIgnoreSize,
+  });
+  const controlsOnly = native.controls;
+  const controlsMoved = native.ready && !controlsOnly;
+  const connection = controlsOnly ? native.status?.connection ?? "connecting" : localConnection;
+  const ignoreSize = native.status?.ignoreSize ?? localIgnoreSize;
+  const submit = (data: string, terminator: TerminalSubmissionTerminator) => controlsOnly
+    ? native.submit(data, terminator)
+    : terminalRef.current?.submit(data, terminator) ?? Promise.resolve(false);
   const activeScrollTargetRef = useRef({ scrollTargetKey, connection, applicationReturnMode });
   activeScrollTargetRef.current = { scrollTargetKey, connection, applicationReturnMode };
   useEffect(() => {
@@ -1078,8 +1095,8 @@ export function ConsoleScreen({
     tmuxScrollResetVersionRef.current = ++scrollActionVersionRef.current;
   }, [scrollTargetKey, connection, scrollAgentKind]);
   const visibleBars = { ...localBarVisibility, ...barVisibility };
-  const canHideHeader = !controlPanel && !embedded && !ephemeral && !mobileLayout;
-  const headerVisible = !controlPanel && (!canHideHeader || visibleBars.header);
+  const canHideHeader = !controlsOnly && !controlsMoved && !controlPanel && !embedded && !ephemeral && !mobileLayout;
+  const headerVisible = !controlsMoved && !controlPanel && (!canHideHeader || visibleBars.header);
   const showCollapsedSessionSwitcher = !embedded && !ephemeral && !mobileLayout
     && !desktopTerminalFocus && !visibleBars.sessionTabs && Boolean(onOpenTabSearch);
   const visibleMobileMode = mobileMode ?? localMobileMode;
@@ -1102,7 +1119,7 @@ export function ConsoleScreen({
   const floatingDraft = floatingDraftSnapshot.sessionName === sessionName
     ? floatingDraftSnapshot.value
     : "";
-  const RootElement = embedded ? "section" : "main";
+  const RootElement = embedded || controlsOnly ? "section" : "main";
 
   const openTerminalFilePath = useCallback((candidate: string) => {
     if (mobileLayout || workspaceOverlayOpen || !pane?.path || !session) return;
@@ -1576,7 +1593,7 @@ export function ConsoleScreen({
   }, [headerTrayOpen]);
 
   useEffect(() => {
-    if (mobileLayout || embedded || !headerVisible) {
+    if (controlsOnly || mobileLayout || embedded || !headerVisible) {
       setHiddenHeaderControlCount(0);
       return;
     }
@@ -1608,6 +1625,7 @@ export function ConsoleScreen({
   }, [
     callbackSessionActive,
     connection,
+    controlsOnly,
     embedded,
     headerVisible,
     measureHeaderOverflow,
@@ -1616,7 +1634,7 @@ export function ConsoleScreen({
     session,
   ]);
 
-  const headerTrayAvailable = !embedded
+  const headerTrayAvailable = !controlsOnly && !embedded
     && !mobileLayout
     && (headerTrayOpen || hiddenHeaderControlCount > 0);
 
@@ -1779,7 +1797,7 @@ export function ConsoleScreen({
   }, [resetDesktopFocusShortcutsPosition]);
 
   useEffect(() => {
-    if (embedded) return;
+    if (embedded || controlsOnly) return;
     const sessionTitle = session?.name === sessionName
       ? session.customTitle || sessionName
       : sessionName;
@@ -1787,7 +1805,7 @@ export function ConsoleScreen({
     document.title = savedWorkspaceName
       ? `${savedWorkspaceName} - ${sessionTitle}`
       : `${sessionTitle} - Muxdeck`;
-  }, [embedded, ephemeral, session, sessionName, workspaceName]);
+  }, [controlsOnly, embedded, ephemeral, session, sessionName, workspaceName]);
 
   const grokThemeName = theme === "light" ? "grokday" : "groknight";
   const grokThemeCommand = `/theme ${grokThemeName}`;
@@ -2375,6 +2393,7 @@ export function ConsoleScreen({
   }, [forgetRecoveryBusy, onForgetSession, sessionRecovery]);
 
   if (currentLookupError && !session) {
+    if (controlsOnly) return <p className="desktop-control-placeholder" role="status">{currentLookupError}</p>;
     return (
       <RootElement className={sessionNavigation
         ? `workspace-missing-session has-session-navigation${embedded ? " embedded-console" : ""}`
@@ -2557,11 +2576,14 @@ export function ConsoleScreen({
   return (
     <RootElement
       ref={consoleShellRef}
-      className={`${sessionNavigation ? "console-shell has-session-navigation" : "console-shell"}${embedded ? " embedded-console" : ""}`}
+      className={controlsOnly ? "console-shell desktop-control-panel"
+        : `${sessionNavigation ? "console-shell has-session-navigation" : "console-shell"}${embedded ? " embedded-console" : ""}`}
+      data-ready={controlsOnly && native.ready ? "" : undefined}
+      aria-label={controlsOnly ? "Session controls and staged input" : undefined}
       data-ephemeral={ephemeral ? "true" : undefined}
       style={consoleShellStyle}
       onPointerDownCapture={onActivate}
-      data-composer-visible={!controlPanel && (visibleBars.stagedInput || mobileInputVisible)}
+      data-composer-visible={!controlPanel && !controlsMoved && (visibleBars.stagedInput || mobileInputVisible)}
       data-shortcuts-visible={visibleBars.shortcuts || visibleMobileMode === "input"}
       data-mobile-focus={activeMobileFocus}
       data-mobile-distraction-free={mobileDistractionFree ? "true" : "false"}
@@ -2578,8 +2600,11 @@ export function ConsoleScreen({
       data-desktop-tab-rail-width={clampedDesktopTabRailWidth}
       data-session-tabs-visible={sessionNavigation && visibleBars.sessionTabs ? "true" : "false"}
     >
+      {controlsOnly && !native.ready && <p className="desktop-control-placeholder" role="status">
+        Waiting for {sessionName} in the sessions window…
+      </p>}
       {ephemeral && <EphemeralTabMarker />}
-      <ConsoleBarToolbar
+      {!controlsOnly && <ConsoleBarToolbar
         visibility={visibleBars}
         workspaceName={workspaceName}
         workspaceId={workspaceId}
@@ -2590,7 +2615,7 @@ export function ConsoleScreen({
           : undefined}
         sessionSwitcherOpen={tabSearchOpen}
         hideSessionTabs={ephemeral}
-        availability={{ header: canHideHeader, sessionTabs: Boolean(sessionNavigation), stagedInput: !controlPanel }}
+        availability={{ header: canHideHeader, sessionTabs: Boolean(sessionNavigation), stagedInput: !controlPanel && !controlsMoved }}
         onChange={setBarVisible}
         workspaceLinks={workspaceLinks}
         callbackControl={callbackControl}
@@ -2615,8 +2640,8 @@ export function ConsoleScreen({
         stagedInputControlId={stagedInputControlId}
         shortcutsControlId={shortcutsControlId}
         terminalControlId={activeConsoleId}
-      />
-      {!embedded && <nav className="mobile-console-focus" aria-label="Mobile console focus">
+      />}
+      {!controlsOnly && !embedded && <nav className="mobile-console-focus" aria-label="Mobile console focus">
         {!ephemeral && <button
           id={MOBILE_WORKSPACE_OVERVIEW_CONTROL_ID}
           type="button"
@@ -2677,7 +2702,7 @@ export function ConsoleScreen({
           <ExpandIcon /><span>Focus</span>
         </button>}
       </nav>}
-      {renderInControlWindow(controlPanel, <header
+      {!controlsMoved && (!controlsOnly || native.ready) && renderInControlWindow(controlPanel, <header
         id={embedded ? undefined : "muxdeck-console-header"}
         data-control-session={controlPanel ? sessionName : undefined}
         className={(embedded && !controlPanel) || ephemeral ? "console-header" : "console-header console-header-compact"}
@@ -2796,7 +2821,7 @@ export function ConsoleScreen({
                 className={ignoreSize ? "size-mode protected" : "size-mode"}
                 aria-label={ignoreSize ? "Size protected" : "Fit active"}
                 aria-pressed={ignoreSize}
-                onClick={() => setIgnoreSize((current) => !current)}
+                onClick={() => controlsOnly ? void native.setSize(!ignoreSize) : setIgnoreSize((current) => !current)}
                 title={ignoreSize ? "This browser will not resize the shared tmux window" : "The focused browser controls the shared tmux window size; other views follow"}
               >
                 {ignoreSize ? <ShieldIcon width={16} height={16} /> : <ExpandIcon width={16} height={16} />}
@@ -3130,6 +3155,7 @@ export function ConsoleScreen({
         <div key="session-navigation" className="console-session-navigation">{sessionNavigation}</div>
       )}
 
+      {!controlsOnly && <>
       <div className="terminal-coordinate top-left">{pane ? `${pane.width}x${pane.height}` : "--x--"}</div>
       <div className="terminal-view">
         <div className="held-terminal-live" inert={heldView.snapshot ? true : undefined}>
@@ -3514,8 +3540,12 @@ export function ConsoleScreen({
           </div>
         )}
       </div>
+      </>}
       <InputBar
         ref={inputBarRef}
+        composerOnly={controlsOnly}
+        onDraftEdit={native.edit}
+        onClearTerminal={controlsOnly ? native.clear : undefined}
         sessionName={sessionName}
         sessionId={session?.id}
         idScope={idScope}
@@ -3526,8 +3556,9 @@ export function ConsoleScreen({
           ? <NoteCaptureControls session={session} workspaceId={workspaceId} terminal={terminalRef} selectedText={noteSelection} />
           : undefined}
         composerTarget={controlPanel}
-        composerVisible={!!controlPanel || (!mobileTerminalFocusActive && (visibleBars.stagedInput || mobileInputVisible))}
-        onHideComposer={mobileLayout || controlPanel ? undefined : () => {
+        composerVisible={controlsOnly || !!controlPanel ||
+          (!controlsMoved && !mobileTerminalFocusActive && (visibleBars.stagedInput || mobileInputVisible))}
+        onHideComposer={mobileLayout || controlPanel || controlsOnly ? undefined : () => {
           setBarVisible("stagedInput", false);
           terminalRef.current?.focus();
         }}
@@ -3586,8 +3617,9 @@ export function ConsoleScreen({
         applicationScrollPending={applicationScrollPendingTargets.has(scrollTargetKey)}
         returnScrollMode={returnScrollMode}
         onSend={(data) => terminalRef.current?.send(data) ?? false}
-        onSubmit={(data, terminator) => terminalRef.current?.submit(data, terminator) ?? Promise.resolve(false)}
-        onSubmitKeepingView={session && !mobileLayout ? heldView.submitKeepingView : undefined}
+        onSubmit={submit}
+        onSubmitKeepingView={controlsOnly ? (data, terminator) => native.submit(data, terminator, true)
+          : session && !mobileLayout ? heldView.submitKeepingView : undefined}
         onAddToMemo={session ? addDraftToMemo : undefined}
         onConsumeMemo={session ? consumeStagedMemo : undefined}
         onReturnToLive={returnToLiveTerminal}
@@ -3613,7 +3645,7 @@ export function ConsoleScreen({
         messageCount={memorandumCount}
         queuedMessageCount={queuedMemorandumCount}
       />
-      {!embedded && !ephemeral && <FloatingTerminal
+      {!controlsOnly && !embedded && !ephemeral && <FloatingTerminal
         key={workspaceId || temporaryTerminalKey}
         ref={floatingTerminalRef}
         workspaceKey={workspaceId ? `workspace:${workspaceId}` : temporaryTerminalKey}
@@ -3624,7 +3656,7 @@ export function ConsoleScreen({
         theme={theme}
         onOpenChange={onWorkspaceTerminalOpen}
       />}
-      {!embedded && !ephemeral && <FloatingTerminal
+      {!controlsOnly && !embedded && !ephemeral && <FloatingTerminal
         key={`session:${session?.id}:${session?.created}:${session?.serverStarted}:${session?.serverPid}`}
         ref={sessionTerminalRef}
         workspaceKey={`session:${session?.id}:${session?.created}:${session?.serverStarted}:${session?.serverPid}`}
@@ -3634,7 +3666,7 @@ export function ConsoleScreen({
         theme={theme}
         onOpenChange={setSessionTerminalOpen}
       />}
-      {!embedded && !ephemeral && <FloatingStagedInput
+      {!controlsOnly && !embedded && !ephemeral && <FloatingStagedInput
         ref={floatingInputRef}
         sessionName={sessionName}
         workspaceId={workspaceId}
@@ -3765,7 +3797,7 @@ export function ConsoleScreen({
             revealAndFocusComposer();
           }}
           onSend={async (message) => {
-            const accepted = await terminalRef.current?.submit(message.text, "enter");
+            const accepted = await submit(message.text, "enter");
             if (!accepted) {
               throw new Error("Delivery was not confirmed; check the terminal before retrying.");
             }
@@ -3783,7 +3815,7 @@ export function ConsoleScreen({
           }}
           sendDisabled={connection !== "live" || Boolean(forkSync?.views?.paused)}
           onSend={async (snippet) => {
-            const accepted = await terminalRef.current?.submit(snippet.text, "enter");
+            const accepted = await submit(snippet.text, "enter");
             if (!accepted) {
               throw new Error("Delivery was not confirmed. Check the terminal before retrying.");
             }

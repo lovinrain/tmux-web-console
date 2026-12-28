@@ -5052,24 +5052,33 @@ function AppRoutes() {
     );
   };
 
-  if (navigationOnly && (activeRoute || paneLayoutRoute)) {
-    const panes = paneLayout ? workspacePaneLeaves(paneLayout.root) : [];
-    const activePane = panes.find((pane) => activeWorkspacePane?.layoutId === paneLayout?.id
-      && pane.id === activeWorkspacePane?.paneId) ?? panes[0];
-    const controlWindow = desktopWindow.controlWindow === true;
-    const focusedSession = activeRoute?.sessionName ?? activePane?.session ?? null;
-    return withWorkspaceSyncNotice(
+  // Both pages know the workspace URL before either one finishes fetching
+  // the saved layout. Do not let a failed metadata read orphan the terminal.
+  const nativeWindow = desktopWindow?.nativeControls
+    ? { ...desktopWindow, workspaceId: locationWorkspaceId } : undefined;
+  const nativeControls = nativeWindow?.view === "navigation";
+  const panes = navigationOnly && paneLayout ? workspacePaneLeaves(paneLayout.root) : [];
+  const activePane = panes.find((pane) => activeWorkspacePane?.layoutId === paneLayout?.id
+    && pane.id === activeWorkspacePane?.paneId) ?? panes[0];
+  const focusedSession = activeRoute?.sessionName ?? activePane?.session ?? null;
+  const renderNavigator = (controls?: ReactNode) => {
+    const controlWindow = nativeControls || desktopWindow?.controlWindow === true;
+    return (
       <main className={controlWindow ? "desktop-workspace-navigation desktop-control-window" : "desktop-workspace-navigation"}
         data-desktop-tabs="vertical" aria-label={controlWindow ? "Control Window" : "Workspace navigator"}>
         <ActivePaneSessionContext.Provider value={activePane?.session ?? null}>
           {renderWorkspaceNavigation(activeRoute?.sessionName ?? null, activeRoute?.recentsOpen)}
         </ActivePaneSessionContext.Provider>
-        {controlWindow && <ControlWindowHost pair={desktopWindow.pair} sessionName={focusedSession} />}
-      </main>,
+        {desktopWindow?.controlWindow && <ControlWindowHost pair={desktopWindow.pair} sessionName={focusedSession} />}
+        {nativeControls && (controls ?? <p className="desktop-control-placeholder">Select a session to use its controls.</p>)}
+      </main>
     );
+  };
+  if (navigationOnly && (activeRoute || paneLayoutRoute) && (!nativeControls || !focusedSession)) {
+    return withWorkspaceSyncNotice(renderNavigator());
   }
 
-  if (paneLayoutRoute) {
+  if (paneLayoutRoute && !navigationOnly) {
     if (!paneLayout) {
       return withWorkspaceSyncNotice(
         <main className="workspace-pane-loading">
@@ -5172,6 +5181,7 @@ function AppRoutes() {
             key={`${paneLayout.id}:${paneId}:${sessionName}`}
             sessionName={sessionName}
             embedded
+            nativeWindow={active ? nativeWindow : undefined}
             controlTarget={active ? controlTarget : null}
             instanceId={`${paneLayout.id}-${paneId}`}
             barVisibility={{ stagedInput: consoleBars.stagedInput }}
@@ -5225,8 +5235,9 @@ function AppRoutes() {
     );
   }
 
-  if (activeRoute) {
-    const { sessionName, recentsOpen } = activeRoute;
+  if (focusedSession && (activeRoute || nativeControls)) {
+    const sessionName = focusedSession;
+    const recentsOpen = activeRoute?.recentsOpen ?? false;
     const liveSession = knownSessions.find((session) => session.name === sessionName);
     const sessionRecovery = recoveryByName.get(sessionName) ?? null;
     const renameWarning = liveSession
@@ -5234,9 +5245,12 @@ function AppRoutes() {
       : [...renameWarnings.values()].find((warning) => (
         warning.sessionName === sessionName
       )) || null;
-    return withWorkspaceSyncNotice(
+    const consoleView = (
       <ConsoleScreen
         sessionName={sessionName}
+        nativeWindow={nativeWindow}
+        sessionSnapshot={nativeControls ? liveSession ?? null : undefined}
+        keyboardShortcutsEnabled={!nativeControls}
         controlTarget={controlTarget}
         openFreshSession
         sessionRecovery={sessionRecovery}
@@ -5304,7 +5318,7 @@ function AppRoutes() {
         )}
         onBack={returnToDashboard}
         dashboardWindowHref={dashboardWindowHref}
-        workspaceOverlayOpen={!sessionsOnly && recentsOpen}
+        workspaceOverlayOpen={!desktopWindow && recentsOpen}
         onOpenTabSearch={openTabSearch}
         tabSearchOpen={tabSearchOpen}
         sessionHistoryBack={sessionNavigationHistory.previousSession}
@@ -5356,9 +5370,10 @@ function AppRoutes() {
         copySessionDisabled={workspaceBindingPending}
         renameWarning={renameWarning}
         onDismissRenameWarning={dismissRenameWarning}
-        sessionNavigation={sessionsOnly ? undefined : renderWorkspaceNavigation(sessionName, recentsOpen)}
+        sessionNavigation={desktopWindow ? undefined : renderWorkspaceNavigation(sessionName, recentsOpen)}
       />
     );
+    return withWorkspaceSyncNotice(nativeControls ? renderNavigator(consoleView) : consoleView);
   }
 
   if (newSessionRoute) {

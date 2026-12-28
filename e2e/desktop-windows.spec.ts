@@ -52,6 +52,26 @@ async function openControlWindow(page: Page) {
 
 const composer = (page: Page) => page.getByRole("textbox", { name: "Staged input", exact: true });
 
+// Model the Mac app's point-to-point WebKit messages. These pages cannot read
+// one another's DOM and have no popup relationship.
+async function connectNativePair(session: Page, control: Page, nativeControls = true) {
+  for (const [page, destination, view] of [
+    [session, control, "sessions"], [control, session, "navigation"],
+  ] as const) {
+    await page.exposeFunction("relayControl", async (message: unknown) => destination.evaluate(
+      (data) => window.muxdeckNativeWindow?.receiveControl?.(data) ?? null, message,
+    ));
+    await page.addInitScript(({ view, pair, nativeControls }) => {
+      window.open = () => null;
+      window.muxdeckDesktopWindow = { view, pair, nativeControls };
+      window.muxdeckNativeWindow = {
+        id: view, reportTheme() {},
+        sendControl: (window as Window & { relayControl: (data: unknown) => Promise<unknown> }).relayControl,
+      };
+    }, { view, pair, nativeControls });
+  }
+}
+
 test.use({ viewport: { width: 1400, height: 900 } });
 
 test.beforeAll(() => {
@@ -184,6 +204,62 @@ test("Control Window moves the live controls and per-session editor together and
   await expect(tab(page, alpha)).toHaveAttribute("aria-selected", "true");
 });
 
+test("native Control Window in a saved workspace works without a popup or opener", async ({ page, context }) => {
+  const response = await context.request.post("/mux/api/workspaces", {
+    data: { name: "Control workspace", tabs: [alpha, beta], activeSession: alpha, groups: [] },
+  });
+  expect(response.ok()).toBe(true);
+  const { workspace } = await response.json() as { workspace: SavedWorkspace };
+  workspaceIds.push(workspace.id);
+  const href = `/mux/session/${alpha}?workspace=${workspace.id}`;
+  const control = await context.newPage();
+  const sockets: string[] = [];
+  control.on("websocket", socket => sockets.push(socket.url()));
+  await connectNativePair(page, control);
+  await page.goto(href);
+  await composer(page).fill("original session draft");
+  await control.goto(href);
+  await expect(control).toHaveTitle(workspace.name);
+  expect(await control.evaluate(() => window.opener)).toBeNull();
+  await expect(composer(control)).toHaveValue("original session draft");
+  await expect(composer(page)).toHaveCount(0);
+  await expect(page.locator(".console-header")).toHaveCount(0);
+  await expect(control.locator(".terminal-view")).toHaveCount(0);
+  await control.getByRole("button", { name: "Fit active" }).click();
+  await expect(control.getByRole("button", { name: "Size protected" })).toBeVisible();
+  await composer(control).fill("draft edited from controls");
+  await tab(control, beta).click();
+  await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
+  await expect(composer(control)).toHaveValue("");
+  await composer(control).fill("echo direct-control-ok");
+  const send = control.getByRole("button", { name: "Send + Enter", exact: true });
+  await expect(send).toBeEnabled();
+  await composer(control).press("Shift+Enter");
+  await expect(composer(control)).toHaveValue("");
+  const output = (name: string) => execFileSync("tmux",
+    [...tmux, "capture-pane", "-p", "-t", `=${name}:`], { encoding: "utf8" });
+  await expect.poll(() => output(beta)).toMatch(/^direct-control-ok$/m);
+  expect(output(alpha)).not.toContain("direct-control-ok");
+  await tab(control, alpha).click();
+  await expect(composer(control)).toHaveValue("draft edited from controls");
+  await page.reload();
+  await expect(control.getByRole("button", { name: "Fit active" })).toBeVisible();
+  await expect(composer(control)).toHaveValue("draft edited from controls");
+  // A transient metadata failure must not strand a live paired session.
+  await control.route(`**/api/workspaces/${workspace.id}`, (route) =>
+    route.fulfill({ status: 503, json: { error: "Workspace details temporarily unavailable" } }), { times: 1 });
+  await control.reload();
+  await expect(control.getByText("Workspace details temporarily unavailable")).toBeVisible();
+  await expect(composer(control)).toHaveValue("draft edited from controls");
+  await composer(control).fill("bring this back");
+  await expect(page.locator(".staged-composer textarea")).toHaveValue("bring this back");
+  await control.evaluate(setPresentation, { view: "navigation", pair });
+  await page.evaluate(setPresentation, { view: "sessions", pair });
+  await expect(composer(page)).toHaveValue("bring this back");
+  await expect(composer(control)).toHaveCount(0);
+  expect(sockets).toEqual([]);
+});
+
 test("the Navigator keeps grouped tabs in the original tree on wide windows with older Mac apps", async ({ page }) => {
   const search = searchWithWorkspaceState("", [alpha, beta, gamma], [
     { id: "review", name: "Review", color: "cyan", tabs: [alpha, beta], collapsed: false },
@@ -250,12 +326,11 @@ test("the navigator opens saved pane views on the paired display", async ({ page
   const { workspace } = await response.json() as { workspace: SavedWorkspace };
   workspaceIds.push(workspace.id);
   const href = `/mux/session/${alpha}?workspace=${workspace.id}`;
-  await page.addInitScript(setPresentation, { view: "sessions", pair });
+  const navigator = await context.newPage();
+  await connectNativePair(page, navigator, false);
   await page.goto(href);
   await expect(page.locator(".terminal-view")).toBeVisible();
 
-  const navigator = await context.newPage();
-  await navigator.addInitScript(setPresentation, { view: "navigation", pair });
   await navigator.goto(href);
   const paneTab = nav(navigator).locator('[data-workspace-pane-layout-id="pair"]').getByRole("tab");
   await paneTab.click();
@@ -263,9 +338,9 @@ test("the navigator opens saved pane views on the paired display", async ({ page
   await expect(page.locator(".workspace-pane-leaf")).toHaveCount(2);
   await expect(nav(page)).toHaveCount(0);
   await expect(navigator.locator(".workspace-pane-leaf")).toHaveCount(0);
-  await navigator.close();
-
-  const control = await openControlWindow(page);
+  await page.evaluate(setPresentation, { view: "sessions", pair, nativeControls: true });
+  await navigator.evaluate(setPresentation, { view: "navigation", pair, nativeControls: true });
+  const control = navigator;
   const activeHeading = control.getByRole("heading", { level: 1 });
   await expect(activeHeading).toHaveText(alpha);
   await composer(control).fill("left pane draft");
@@ -275,7 +350,7 @@ test("the navigator opens saved pane views on the paired display", async ({ page
   await expect(composer(control)).toHaveValue("");
   await composer(control).fill("right pane draft");
   await expect(page.locator('[data-pane-id="left"] .staged-composer textarea')).toHaveValue("left pane draft");
-  await expect(right.locator(".staged-composer")).toHaveCount(0);
+  await expect(right.locator(".staged-composer")).toBeHidden();
   await tab(control, beta).click();
   await expect(page).toHaveURL(new RegExp(`/session/${beta}\\?`));
   await expect(composer(control)).toHaveValue("right pane draft");

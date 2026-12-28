@@ -229,17 +229,19 @@ struct MacAppSmoke {
             fatalError("Missing workspace split or Control Window option")
         }
         precondition(!delegate.useControlWindow)
-        let url = URL(string: "session/native/?tab=native", relativeTo: server.url)!.absoluteURL
+        let url = URL(string: "session/native/?workspace=paired", relativeTo: server.url)!.absoluteURL
         let session = delegate.openWindow(server: server, url: url)
         await waitFor("the workspace to load") {
             session.canSplit && session.windowTheme != nil && app.keyWindow === session.window
         }
         await waitForPage(session.webView, "the inline composer", """
-            window.muxdeckNativeWindow.supportsControlWindow &&
+            typeof window.muxdeckNativeWindow.sendControl === 'function' &&
+            document.title.includes('Saved workspace') &&
             document.querySelector('.console-header h1')?.textContent === 'native' &&
             !!document.querySelector('.staged-composer textarea')
             """)
         let draft = """
+            window.open = () => null;
             const editor = document.querySelector('.staged-composer textarea');
             editor.value = 'Keep my draft';
             editor.dispatchEvent(new Event('input', { bubbles: true }));
@@ -250,7 +252,7 @@ struct MacAppSmoke {
         // Start from an ordinary split, just as a previous Navigator user would.
         precondition(app.sendAction(split.action!, to: split.target, from: split))
         await waitFor("the ordinary Navigator to open") {
-            app.keyWindow?.title == "Navigator — native"
+            app.keyWindow?.title == "Navigator — Saved workspace"
         }
         guard let companion = app.keyWindow, let view = companion.contentView as? WKWebView else {
             fatalError("The Navigator must contain a web view")
@@ -258,17 +260,20 @@ struct MacAppSmoke {
         await waitForPage(view, "the original Navigator layout", """
             !!document.querySelector('.desktop-workspace-navigation') &&
             !document.querySelector('.desktop-control-panel') &&
-            window.opener?.muxdeckDesktopWindow?.pair === window.muxdeckDesktopWindow.pair
+            window.opener === null
             """)
         let controlVisible = """
             !!document.querySelector('.desktop-control-panel[data-ready] .console-header')?.offsetHeight &&
             document.querySelector('.staged-composer textarea')?.value === 'Keep my draft' &&
             !!document.querySelector('.staged-composer textarea')?.offsetHeight &&
-            !window.opener.document.querySelector('.console-header, .staged-composer') &&
-            !!window.opener.document.querySelector('.terminal-view') && !document.querySelector('.terminal-view')
+            window.opener === null && !document.querySelector('.terminal-view')
             """
         precondition(app.sendAction(option.action!, to: option.target, from: option))
         await waitForPage(view, "the Navigator menu to move the controls and draft in place", controlVisible)
+        await waitForPage(session.webView, "the original terminal without the inline controls", """
+            !!document.querySelector('.terminal-view') && !document.querySelector('.console-header') &&
+            !document.querySelector('.staged-composer textarea')?.offsetHeight
+            """)
         precondition(app.keyWindow === companion && companion.title.hasPrefix("Control Window — "))
         precondition(companion.contentMinSize.width / view.pageZoom > 640)
         precondition(delegate.validateMenuItem(option) && option.state == .on)
@@ -303,7 +308,7 @@ struct MacAppSmoke {
         precondition(delegate.useControlWindow && delegate.validateMenuItem(option) && option.state == .off)
         precondition(app.sendAction(option.action!, to: option.target, from: option))
         await waitFor("the menu to split a combined workspace directly") {
-            app.keyWindow?.title == "Control Window — native"
+            app.keyWindow?.title == "Control Window — Saved workspace"
         }
         guard let opened = app.keyWindow?.contentView as? WKWebView else { fatalError("Missing Control Window") }
         await waitForPage(opened, "the controls and draft in the new window", controlVisible)
@@ -320,13 +325,13 @@ struct MacAppSmoke {
         await waitFor("a normal Navigator on an older frontend") {
             app.keyWindow?.title == "Navigator — Muxdeck smoke test"
         }
-        precondition(app.keyWindow?.subtitle.contains("Control Window unavailable") == true)
+        precondition(app.keyWindow?.subtitle.contains("supports Navigator only") == true)
         precondition(delegate.validateMenuItem(option) && option.state == .off)
         app.keyWindow?.close()
         precondition(legacy.presentation.pair == nil)
         legacy.window.close()
         delegate.setUseControlWindow(false)
-        print("Control Window is opt-in, persists, switches live and falls back on older servers.")
+        print("The saved workspace uses native Control Window actions without an opener, even with popups blocked.")
     }
 
     @MainActor private static func checkServers(app: NSApplication, delegate: AppDelegate,
