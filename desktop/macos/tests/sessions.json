@@ -10,5 +10,16 @@
       "window_index": 0, "window_name": "main", "window_active": true,
       "history_size": 0, "history_limit": 2000, "alternate_on": false
     }]
+  }, {
+    "name": "second", "id": "$2", "windows": 1, "activePaneId": "%2",
+    "created": 1, "serverStarted": 1, "serverPid": 1, "activity": 1, "attached": 0,
+    "agentState": "other", "agentStateReason": "Shell", "agentStateChangedAt": 1,
+    "starred": false, "ignored": false, "tags": [], "customTitle": null, "queuedMessageCount": 0,
+    "panes": [{
+      "id": "%2", "active": true, "dead": false, "width": 100, "height": 30,
+      "command": "bash", "path": "/tmp", "title": "Shell", "activity": 1,
+      "window_index": 0, "window_name": "main", "window_active": true,
+      "history_size": 0, "history_limit": 2000, "alternate_on": false
+    }]
   }]
 }

@@ -281,6 +281,31 @@ struct MacAppSmoke {
         menu.update()
         precondition(menu.item(withTitle: "Show Control Window")?.isEnabled == true)
         precondition(menu.item(withTitle: "Keep Control Window on Top")?.isEnabled == true)
+
+        // Two independent WKWebViews must agree on the selection before the
+        // new editor appears. Changing that draft must reach only its owner.
+        _ = try? await view.evaluateJavaScript("""
+            document.querySelector('[data-workspace-session-name="second"] [role="tab"]').click()
+            """)
+        await waitForPage(view, "the second session's own editor", """
+            document.querySelector('.desktop-control-panel[data-ready] .console-header h1')?.textContent === 'second' &&
+            document.querySelector('.staged-composer textarea')?.value === ''
+            """)
+        _ = try? await view.evaluateJavaScript("""
+            const secondEditor = document.querySelector('.staged-composer textarea');
+            secondEditor.value = 'Only in the second session';
+            secondEditor.dispatchEvent(new Event('input', { bubbles: true }));
+            """)
+        await waitForPage(session.webView, "the paired terminal to follow the second tab and draft", """
+            location.pathname.endsWith('/session/second') && !!document.querySelector('.terminal-view') &&
+            !document.querySelector('.console-header') &&
+            document.querySelector('.staged-composer textarea')?.value === 'Only in the second session'
+            """)
+        _ = try? await view.evaluateJavaScript("""
+            document.querySelector('[data-workspace-session-name="native"] [role="tab"]').click()
+            """)
+        await waitForPage(view, "the first session's original draft", controlVisible)
+
         precondition(app.sendAction(option.action!, to: option.target, from: option))
         await waitForPage(session.webView, "the draft to return when the option is off", """
             !!document.querySelector('.console-header')?.offsetHeight &&

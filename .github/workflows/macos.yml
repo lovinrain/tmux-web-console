@@ -11,6 +11,12 @@ on:
       - 'desktop/macos/**'
       - '.github/workflows/macos.yml'
   workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS host for the WebKit menu test and universal build
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26, macos-15-intel]
 
 permissions:
   contents: read
@@ -18,7 +24,7 @@ permissions:
 jobs:
   macos:
     name: Universal macOS app
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos || 'macos-15' }}
     timeout-minutes: 10
     steps:
       - name: Check out repository
