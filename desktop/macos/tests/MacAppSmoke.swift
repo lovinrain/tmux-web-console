@@ -231,15 +231,19 @@ struct MacAppSmoke {
         precondition(!delegate.useControlWindow)
         let url = URL(string: "session/native/?workspace=paired", relativeTo: server.url)!.absoluteURL
         let session = delegate.openWindow(server: server, url: url)
-        await waitFor("the workspace to load") {
-            session.canSplit && session.windowTheme != nil && app.keyWindow === session.window
-        }
         await waitForPage(session.webView, "the inline composer", """
             typeof window.muxdeckNativeWindow.sendControl === 'function' &&
             document.title.includes('Saved workspace') &&
             document.querySelector('.console-header h1')?.textContent === 'native' &&
             !!document.querySelector('.staged-composer textarea')
             """)
+        // The preceding test closes a pinned window. Select the workspace
+        // after its first render so AppKit has finished restoring focus.
+        session.window.makeKeyAndOrderFront(nil)
+        await waitFor("the rendered workspace to become key") { app.keyWindow === session.window }
+        await waitFor("the frontend to report native controls") { session.windowTheme?.nativeControls == true }
+        await waitFor("the workspace navigation to finish") { !session.webView.isLoading }
+        precondition(session.canSplit, "A loaded saved session must be splittable")
         let draft = """
             window.open = () => null;
             const editor = document.querySelector('.staged-composer textarea');
