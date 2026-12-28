@@ -1143,9 +1143,9 @@ describe("LiveTerminal themes", () => {
     act(() => socket.emitMessage(JSON.stringify({ type: "historyAck", action: "exit" })));
     expect(firstView).not.toHaveBeenCalled();
     expect(nextView).not.toHaveBeenCalled();
-    act(() => socket.emitMessage(JSON.stringify({ type: "historyAck", action: "line-up" })));
+    act(() => socket.emitMessage(JSON.stringify({ type: "historyAck", action: "line-up", inHistory: true })));
     act(() => socket.emitMessage(JSON.stringify({ type: "historyNack", action: "line-down" })));
-    expect(firstView.mock.calls).toEqual([["line-up", "accepted"]]);
+    expect(firstView.mock.calls).toEqual([["line-up", "accepted", true]]);
     expect(nextView.mock.calls).toEqual([["line-down", "rejected"]]);
     expect(ref.current?.navigateHistory("exit")).toBe(true);
     act(() => socket.emit("close"));

@@ -92,8 +92,8 @@ class Console:
             await asyncio.sleep(0.02)
         await asyncio.sleep(0.05)
 
-    async def navigate(self, action: str) -> None:
-        await self.client.navigate_history(self.bridge.client_pid, self.session_id, action)
+    async def navigate(self, action: str) -> bool:
+        return await self.client.navigate_history(self.bridge.client_pid, self.session_id, action)
 
     async def submit(self, text: str) -> None:
         await self.client.submit_terminal_input(
@@ -189,3 +189,40 @@ async def test_history_works_when_ctrl_c_is_the_tmux_prefix(console: Console) ->
     assert console.view() == "copy-mode:36"
     await console.navigate("exit")
     assert console.view() == ":"
+
+
+async def test_scrolling_to_the_bottom_returns_to_the_live_terminal(console: Console) -> None:
+    assert [await console.navigate(action) for action in ("page-up", "page-up", "page-down")] == [True] * 3
+    assert console.view() == "copy-mode:18"
+    assert await console.navigate("page-down") is False
+    assert console.view() == ":"
+    await console.type("ok")
+    await console.wait(lambda: console.received() == b"ok")
+
+    # The keyboard's own Page Down gets there as well.
+    await console.navigate("page-up")
+    await console.bridge.write(b"\x1b[6~")
+    await console.wait(lambda: console.view() == ":")
+
+
+async def test_bottom_of_history_is_left_however_it_was_entered(console: Console) -> None:
+    # Without -e, as from a tmux key binding or an older Muxdeck.
+    console.tmux("copy-mode", "-u", "-t", console.pane)
+    assert await console.navigate("page-down") is False
+    assert console.view() == ":"
+
+    # Selecting text with tmux keys at the bottom is not interrupted.
+    console.tmux("copy-mode", "-u", "-t", console.pane)
+    console.tmux("send-keys", "-t", console.pane, "-X", "begin-selection")
+    assert await console.navigate("page-down") is True
+    assert console.view() == "copy-mode:0"
+
+
+async def test_page_up_without_history_keeps_the_terminal_live(console: Console) -> None:
+    console.start("short", rows=3)
+    await console.bridge.close()
+    await console.attach("short")
+    assert await console.navigate("page-up") is False
+    assert console.view() == ":"
+    await console.type("ok")
+    await console.wait(lambda: console.received("short") == b"ok")

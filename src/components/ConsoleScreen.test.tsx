@@ -48,7 +48,9 @@ const liveTerminalHandle = vi.hoisted(() => ({
 const liveTerminalState = vi.hoisted(() => ({
   onStateChange: null as null | ((state: ConnectionState) => void),
   onOpenFilePath: null as null | ((path: string) => void),
-  onHistoryNavigation: null as null | ((action: TerminalHistoryAction, result: TerminalHistoryResult) => void),
+  onHistoryNavigation: null as null | ((
+    action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
+  ) => void),
 }));
 
 vi.mock("../api", () => ({
@@ -106,7 +108,9 @@ vi.mock("./LiveTerminal", async () => {
         theme: Theme;
         onStateChange: (state: ConnectionState) => void;
         onOpenFilePath?: (path: string) => void;
-        onHistoryNavigation?: (action: TerminalHistoryAction, result: TerminalHistoryResult) => void;
+        onHistoryNavigation?: (
+          action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
+        ) => void;
       },
       ref,
     ) {
@@ -1308,6 +1312,24 @@ describe("ConsoleScreen session identity", () => {
     expect(liveTerminalHandle.navigateHistory).toHaveBeenLastCalledWith("exit");
   });
 
+  it("sends Live to the application after tmux history was left at the bottom", () => {
+    const agentSession = { ...session(), panes: [{ ...pane(), command: "claude", title: "Claude Code" }] };
+    renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={agentSession} onBack={vi.fn()} />);
+    act(() => liveTerminalState.onStateChange?.("live"));
+    const toolbar = within(screen.getByRole("group", { name: "Terminal input shortcuts" }));
+    fireEvent.click(toolbar.getByRole("button", { name: "Tmux Page Up" }));
+    act(() => liveTerminalState.onHistoryNavigation?.("page-up", "accepted", true));
+    const live = screen.getByRole("button", { name: "Return to live terminal" });
+    expect(live).toHaveAttribute("title", expect.stringContaining("Leave tmux copy mode"));
+
+    fireEvent.click(toolbar.getByRole("button", { name: "Tmux Page Down" }));
+    act(() => liveTerminalState.onHistoryNavigation?.("page-down", "accepted", false));
+    fireEvent.click(live);
+
+    expect(liveTerminalHandle.navigateHistory.mock.calls).toEqual([["page-up"], ["page-down"]]);
+    expect(liveTerminalHandle.send.mock.calls).toEqual([["\x1b[1;5F"]]);
+  });
+
   it("updates recommendations when the foreground agent or selected session changes", () => {
     const first = { ...session(), panes: [{ ...pane(), command: "claude", title: "Claude Code" }] };
     const view = renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={first} onBack={vi.fn()} />);
@@ -1763,9 +1785,9 @@ describe("ConsoleScreen session identity", () => {
       ctrlKey: true,
       shiftKey: true,
     });
-    expect(liveTerminalHandle.navigateHistory).not.toHaveBeenCalled();
+    expect(liveTerminalHandle.navigateHistory.mock.calls).toEqual([["page-up"]]);
     expect(liveTerminalHandle.send.mock.calls).toEqual([
-      ["\x1b[5~"], ["\x1b[6~"], ["\x02\x1b[5~"], ["\x1b[5~"], ["\x1b[6~"],
+      ["\x1b[5~"], ["\x1b[6~"], ["\x1b[5~"], ["\x1b[6~"],
     ]);
 
     expect(fireEvent.keyDown(window, {

@@ -38,8 +38,7 @@ class RecordingScrollTmux(TmuxClient):
             }
             return "".join(f"{name}\n" for name in sorted(names))
         if list(args[:2]) == ["show-options", "-gv"]:
-            status = "rejected" if self.reject else "ok"
-            return f"{status}:4321:$7:%12\n"
+            return "rejected:4321:$7:%12\n" if self.reject else "ok:4321:$7:%12:\n"
         if args[0] == "display-message":
             return "1:1:11:\n"
         if args[0] == "show-buffer":

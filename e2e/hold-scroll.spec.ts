@@ -88,6 +88,7 @@ for (const width of [1440, 390]) {
     let maximumPending = 0;
     let pendingLines = 0;
     let maximumPendingLines = 0;
+    let pendingHistory = 0;
     page.on("websocket", (websocket) => {
       websocket.on("framesent", ({ payload }) => {
         const data = payload.toString();
@@ -96,6 +97,7 @@ for (const width of [1440, 390]) {
           if (message.type === "resize") return;
           if (message.type === "history") {
             sent.push(`history:${message.action}`);
+            pendingHistory += 1;
             if (message.action === "line-up" || message.action === "line-down") {
               maximumPendingLines = Math.max(maximumPendingLines, ++pendingLines);
             }
@@ -111,6 +113,7 @@ for (const width of [1440, 390]) {
         try {
           const message = JSON.parse(payload.toString());
           if (message.type === "applicationScrollAck" || message.type === "applicationScrollNack") nativePending.delete(message.id);
+          if (message.type === "historyAck" || message.type === "historyNack") pendingHistory -= 1;
           if ((message.type === "historyAck" || message.type === "historyNack")
             && (message.action === "line-up" || message.action === "line-down")) pendingLines -= 1;
         } catch { /* terminal output */ }
@@ -125,8 +128,7 @@ for (const width of [1440, 390]) {
       : page.getByRole("group", { name: "Terminal input shortcuts" });
     const live = controls.getByRole("button", { name: mobile ? "Return to live terminal" : "Focus live terminal input" });
     const actions = [
-      ["Tmux Page Up", mobile ? "history:page-up" : "\x02\x1b[5~"],
-      ["Tmux Page Down", mobile ? "history:page-down" : "\x1b[6~"],
+      ["Tmux Page Up", "history:page-up"], ["Tmux Page Down", "history:page-down"],
       ["Tmux Line Up", "history:line-up"], ["Tmux Line Down", "history:line-down"],
       [mobile ? "Raw terminal Page Up" : "PgUp", "\x1b[5~"],
       [mobile ? "Raw terminal Page Down" : "PgDn", "\x1b[6~"],
@@ -134,6 +136,10 @@ for (const width of [1440, 390]) {
     ];
     for (const [name, expected] of actions) {
       await live.click();
+      // Paging down can have left tmux history already. Live then follows the
+      // server's reply with the application's own key, so wait for both.
+      await expect.poll(() => pendingHistory, { intervals: [20] }).toBe(0);
+      await page.evaluate(() => undefined);
       if (name.endsWith("Down") && name.startsWith("Tmux")) {
         await controls.getByRole("button", { name: "Tmux Page Up", exact: true }).click();
       }

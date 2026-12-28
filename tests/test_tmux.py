@@ -19,6 +19,7 @@ from tmux_console.tmux import (
     CLIENT_IDENTITY_FORMAT,
     CREATED_SESSION_FORMAT,
     FORMAT_FIELD_SEPARATOR,
+    LEAVE_HISTORY_AT_BOTTOM,
     MAX_SESSION_NAME_LENGTH,
     MAY_HAVE_HISTORY_PROMPT,
     OUTPUT_FIELD_SEPARATOR,
@@ -1008,38 +1009,48 @@ async def test_terminate_session_reraises_the_kill_error_when_target_remains():
     [
         (
             "page-up",
-            "copy-mode -u",
+            f"copy-mode -e -u ; {LEAVE_HISTORY_AT_BOTTOM}",
             "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}",
         ),
-        ("page-down", "send-keys -X page-down", "#{==:#{pane_mode},copy-mode}"),
+        (
+            "page-down",
+            f"send-keys -X page-down ; {LEAVE_HISTORY_AT_BOTTOM}",
+            "#{==:#{pane_mode},copy-mode}",
+        ),
         (
             "line-up",
-            "copy-mode ; send-keys -X scroll-up",
+            f"copy-mode -e ; send-keys -X scroll-up ; {LEAVE_HISTORY_AT_BOTTOM}",
             "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}",
         ),
-        ("line-down", "send-keys -X scroll-down", "#{==:#{pane_mode},copy-mode}"),
+        (
+            "line-down",
+            f"send-keys -X scroll-down ; {LEAVE_HISTORY_AT_BOTTOM}",
+            "#{==:#{pane_mode},copy-mode}",
+        ),
         ("exit", "send-keys -X cancel", "#{==:#{pane_mode},copy-mode}"),
     ],
 )
+@pytest.mark.parametrize("pane_mode", ["copy-mode", ""])
 async def test_navigate_history_dispatches_in_the_exact_client_context(
     monkeypatch,
     action: str,
     command: str,
     mode_condition: str,
+    pane_mode: str,
 ):
     monkeypatch.setattr("tmux_console.tmux.secrets.token_hex", lambda _: "abc123")
     tmux = RecordingRunTmux(
         [
             "12\t/dev/pts/2\t$2\n4321\t/dev/pts/7\t$7\n",
             *([""] * 3),
-            "ok:4321:$7:%12\n",
+            f"ok:4321:$7:%12:{pane_mode}\n",
             "",
         ]
     )
 
-    pane_id = await tmux.navigate_history(4321, "$7", action)
+    in_history = await tmux.navigate_history(4321, "$7", action)
 
-    assert pane_id == "%12"
+    assert in_history is (pane_mode == "copy-mode")
     table_name = "muxdeck-history-abc123"
     result_option = "@muxdeck-history-abc123"
     identity_condition = "#{&&:#{==:#{client_pid},4321},#{==:#{session_id},$7}}"
@@ -1066,7 +1077,7 @@ async def test_navigate_history_dispatches_in_the_exact_client_context(
             f"#{{&&:{identity_condition},{mode_condition}}}",
             (
                 f"{command} ; set-option -gF {result_option} "
-                "'ok:#{client_pid}:#{session_id}:#{pane_id}' ; "
+                "'ok:#{client_pid}:#{session_id}:#{pane_id}:#{pane_mode}' ; "
                 f"wait-for -S {table_name}"
             ),
             rejected_commands,
@@ -2546,7 +2557,7 @@ class LegacyDispatchTmux(TmuxClient):
         if args[0] == "list-buffers":
             return "".join(f"{name}\n" for name in self.buffers)
         if list(args[:2]) == ["show-options", "-gv"]:
-            return self.result if self.result is not None else f"ok:4321:$7:{self.pane}\n"
+            return self.result if self.result is not None else f"ok:4321:$7:{self.pane}:copy-mode\n"
         return ""
 
 
@@ -2586,7 +2597,7 @@ async def test_legacy_tmux_pins_the_guarded_command_to_the_client_pane(monkeypat
     monkeypatch.setattr("tmux_console.tmux.secrets.token_hex", lambda _: "abc123")
     tmux = LegacyDispatchTmux()
 
-    assert await tmux.navigate_history(4321, "$7", "page-up") == "%12"
+    assert await tmux.navigate_history(4321, "$7", "page-up") is True
 
     dispatch = next(call for call in tmux.calls if call[0] == "if-shell")
     assert dispatch[:4] == ["if-shell", "-F", "-t", "%12"]
@@ -2595,8 +2606,8 @@ async def test_legacy_tmux_pins_the_guarded_command_to_the_client_pane(monkeypat
     assert "#{==:#{pane_id},%12}" in dispatch[4]
     assert "#{==:#{session_id},$7}" in dispatch[4]
     assert "#{==:#{pane_mode},copy-mode}" in dispatch[4]
-    assert dispatch[5].startswith("copy-mode -u ; ")
-    assert "'ok:4321:$7:#{pane_id}'" in dispatch[5]
+    assert dispatch[5].startswith("copy-mode -e -u ; ")
+    assert "'ok:4321:$7:#{pane_id}:#{pane_mode}'" in dispatch[5]
     assert dispatch[6].startswith("set-option -gF @muxdeck-history-abc123 'rejected:")
     # No key table is installed, so no user key or binding needs cleaning up.
     assert not [call for call in tmux.calls if call[0] in {"bind-key", "unbind-key"}]

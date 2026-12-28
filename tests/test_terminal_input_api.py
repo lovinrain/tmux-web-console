@@ -35,11 +35,11 @@ class FakeTerminalTmux(TmuxClient):
 
     async def navigate_history(
         self, client_pid: int, session_id: str, action: str
-    ) -> str:
+    ) -> bool:
         self.history_calls.append((client_pid, session_id, action))
         if action in self.failing_history_actions:
             raise TmuxError("history navigation failed")
-        return "%9"
+        return action != "exit"
 
     async def navigate_application_scroll(
         self, client_pid: int, session_id: str, direction: str, profile: str = "wheel",
@@ -174,15 +174,15 @@ async def test_terminal_history_validates_actions_uses_stable_id_and_nacks_witho
             responses.append(json.loads(message.data))
 
         assert responses == [
-            {"type": "historyAck", "action": "page-up"},
+            {"type": "historyAck", "action": "page-up", "inHistory": True},
             {"type": "historyNack", "action": "PAGE-UP"},
             {"type": "historyNack", "action": None},
             {"type": "historyNack", "action": 1},
             {"type": "historyNack", "action": ["page-up"]},
             {"type": "historyNack", "action": "page-down"},
-            {"type": "historyAck", "action": "line-up"},
+            {"type": "historyAck", "action": "line-up", "inHistory": True},
             {"type": "historyNack", "action": "line-down"},
-            {"type": "historyAck", "action": "exit"},
+            {"type": "historyAck", "action": "exit", "inHistory": False},
         ]
         assert tmux.history_calls == [
             (4321, "$1", "page-up"),

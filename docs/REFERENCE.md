@@ -186,9 +186,10 @@ controls send real Page Up/Page Down key sequences to the foreground application
 matching a physical keyboard for tools such as Claude Code. The adjacent
 `Ctrl+End` button sends that key to jump to the latest output in Claude Code;
 it is also available in the phone terminal rail. For Codex or other
-content in tmux history, `Tmux PgUp` sends `Ctrl+B` followed by Page Up to enter
-copy mode one page back; `Tmux PgDn` pages down once that mode is active. `^C`
-returns to the live pane. The tmux controls assume the default `Ctrl+B` prefix.
+content in tmux history, `Tmux PgUp` enters copy mode one page back and `Tmux
+PgDn` pages down once that mode is active. They work with any tmux prefix.
+Scrolling down to the latest output leaves copy mode, so the terminal is live
+again; `Live` returns there from anywhere.
 
 Muxdeck highlights the paging pair preferred for the detected foreground agent
 in both the phone terminal rail and desktop shortcut strip. Claude, Codex,
@@ -200,8 +201,8 @@ does not move it. Older browser preferences learned from clicks are ignored.
 actions on desktop.
 
 The phone `Terminal` layout exposes both paging pairs. `Tmux Page up` enters tmux
-copy mode one page back, `Tmux Page down` moves toward the current output, and
-`Live` safely cancels copy mode, jumps to current output, and focuses raw terminal
+copy mode one page back, `Tmux Page down` moves toward the current output and
+leaves copy mode when it gets there, and `Live` safely cancels copy mode, jumps to current output, and focuses raw terminal
 input. Desktop keeps the same `Live` action in the bottom terminal shortcut strip
 beside the other input buttons. The tmux actions use explicit WebSocket control
 messages dispatched to the exact attachment. The server verifies that attachment's
@@ -226,7 +227,7 @@ before another step starts; releasing does not queue more steps.
 The tmux line buttons follow the tmux
 paging pair. Up enters copy mode without
 a page jump and scrolls one terminal row; Down scrolls one row toward live output
-while copy mode is active. They bypass custom keybindings and do not send input
+while copy mode is active, and leaves it on reaching that output. They bypass custom keybindings and do not send input
 to the running agent. `Live` exits
 copy mode after using them, including for agents that prefer application paging.
 Desktop shortcut rows wrap to fit the available width, keeping each scrolling

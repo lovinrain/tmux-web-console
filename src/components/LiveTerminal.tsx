@@ -73,7 +73,10 @@ interface LiveTerminalProps {
   onOpenFilePath?: (path: string) => void;
   onStateChange: (state: ConnectionState) => void;
   onPaneChange: (paneId: string | null) => void;
-  onHistoryNavigation?: (action: TerminalHistoryAction, result: TerminalHistoryResult) => void;
+  /** `inHistory` tells whether an accepted action left the pane showing tmux history. */
+  onHistoryNavigation?: (
+    action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
+  ) => void;
   /** Receives the selected text, cleaned for a note. */
   onSelectionChange?: (text: string) => void;
 }
@@ -950,6 +953,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
               paneId?: string | null;
               message?: string;
               action?: string;
+              inHistory?: boolean;
             };
             if (message.type === "inputAck" && message.id) {
               settleSubmission(message.id, true);
@@ -973,7 +977,9 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
               if (requests && request && request.action === message.action && socketRef.current === socket) {
                 requests.shift();
                 if (requests.length === 0) historyRequestsRef.current.delete(socket);
-                request.onResult?.(request.action, message.type === "historyAck" ? "accepted" : "rejected");
+                if (message.type === "historyAck") {
+                  request.onResult?.(request.action, "accepted", message.inHistory);
+                } else request.onResult?.(request.action, "rejected");
               }
             } else if (message.type === "ready") {
               attempts = 0;

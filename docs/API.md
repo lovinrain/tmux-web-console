@@ -1351,9 +1351,13 @@ Ordinary server shutdown closes sockets with 1001 and permits reconnection.
 
 History actions are `page-up`, `page-down`, `line-up`, `line-down`, and `exit`.
 `line-up` enters tmux copy mode without paging and scrolls up one row;
-`line-down` scrolls down one row only while copy mode is active. Replies are
-`{type:"historyAck",action}` or `{type:"historyNack",action}`. These actions use
-the verified attachment's active pane and do not inject application input.
+`line-down` scrolls down one row only while copy mode is active. Scrolling down
+to the latest output leaves copy mode, unless text is being selected there.
+Replies are `{type:"historyAck",action,inHistory}` or `{type:"historyNack",action}`;
+`inHistory` tells whether the pane still shows tmux history. These actions use
+the verified attachment's active pane and do not inject application input. In a
+scrolled-back window, they and staged input first close a tmux prompt left open
+by typing, which would otherwise take their keys.
 
 Native fine scrolling uses `{type:"applicationScroll",id,direction,profile}`,
 with a nonempty ID of at most 128 characters, direction `up`/`down`, and profile

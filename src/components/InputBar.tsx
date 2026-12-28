@@ -72,6 +72,7 @@ interface InputBarProps {
   preferredScrollMode?: AgentScrollMode;
   preferredScrollLabel?: string;
   onScrollUsed?: (mode: AgentScrollMode) => void;
+  onScrollPage?: (direction: "up" | "down") => boolean;
   onScrollLine?: (direction: "up" | "down") => boolean | Promise<boolean>;
   applicationScrollProfile?: ApplicationScrollProfile | null;
   onScrollApplication?: (direction: "up" | "down") => boolean | void | Promise<boolean | void>;
@@ -118,7 +119,8 @@ export interface InputBarHandle {
 
 interface TerminalKey {
   label: string;
-  data: string;
+  /** Omitted for tmux paging, which asks the server to scroll instead of pressing a key. */
+  data?: string;
   compact?: string;
   ariaLabel?: string;
   title?: string;
@@ -165,17 +167,14 @@ const TMUX_PAGE_KEYS: TerminalKey[] = [
   {
     label: "Tmux PgUp",
     compact: "T Up",
-    data: `\x02${PAGE_UP_SEQUENCE}`,
     ariaLabel: "Tmux Page Up",
-    title: "Enter tmux copy mode one page up (Ctrl+B, then Page Up)",
+    title: "Enter tmux copy mode one page up",
     scrollMode: "tmux",
     scrollDirection: "up",
   },
   {
     label: "Tmux PgDn",
     compact: "T Dn",
-    // Default tmux handles Page Down directly after Page Up enters copy mode.
-    data: PAGE_DOWN_SEQUENCE,
     ariaLabel: "Tmux Page Down",
     title: "Page down while tmux copy mode is active",
     scrollMode: "tmux",
@@ -289,7 +288,7 @@ function TerminalKeyButton({
       data-scroll-preferred={preferred ? "true" : undefined}
       title={title}
       onActivate={() => {
-        const sent = onSend(terminalKey.data);
+        const sent = onSend(terminalKey.data ?? "");
         if (sent && terminalKey.scrollMode) onScrollUsed?.(terminalKey.scrollMode);
         return sent;
       }}
@@ -1395,6 +1394,7 @@ function TerminalInputShortcuts({
   preferredScrollMode,
   preferredScrollLabel,
   onScrollUsed,
+  onScrollPage,
   onScrollLine,
   applicationScrollProfile,
   onScrollApplication,
@@ -1548,10 +1548,10 @@ function TerminalInputShortcuts({
             <TerminalKeyButton
               key={terminalKey.label}
               terminalKey={terminalKey}
-              enabled={enabled}
+              enabled={enabled && Boolean(onScrollPage)}
               repeatEnabled={shortcutsVisible}
               repeatContext={scrollContext}
-              onSend={onSend}
+              onSend={() => onScrollPage?.(terminalKey.scrollDirection ?? "up") ?? false}
               preferredScrollMode={preferredScrollMode}
               preferredScrollLabel={preferredScrollLabel}
               onScrollUsed={onScrollUsed}

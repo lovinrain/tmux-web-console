@@ -6788,13 +6788,13 @@ def create_app(
                                 break
                     elif payload.get("type") == "history":
                         action = payload.get("action")
-                        accepted = False
+                        reply: dict[str, object] = {"type": "historyNack", "action": action}
                         if (
                             isinstance(action, str)
                             and action in TERMINAL_HISTORY_ACTIONS
                         ):
                             try:
-                                await app[TMUX_KEY].navigate_history(
+                                in_history = await app[TMUX_KEY].navigate_history(
                                     bridge.client_pid,
                                     session.id,
                                     action,
@@ -6807,21 +6807,10 @@ def create_app(
                                     error,
                                 )
                             else:
-                                accepted = True
+                                reply = {"type": "historyAck", "action": action, "inHistory": in_history}
                         if not websocket.closed:
                             try:
-                                await websocket.send_str(
-                                    json.dumps(
-                                        {
-                                            "type": (
-                                                "historyAck"
-                                                if accepted
-                                                else "historyNack"
-                                            ),
-                                            "action": action,
-                                        }
-                                    )
-                                )
+                                await websocket.send_json(reply)
                             except (ConnectionError, RuntimeError):
                                 break
                 elif message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):

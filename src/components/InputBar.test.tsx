@@ -15,6 +15,7 @@ const props = {
   sessionName: "test-session",
   enabled: true,
   onSend: vi.fn(() => true),
+  onScrollPage: vi.fn(() => true),
   onSubmit: vi.fn(async () => true),
   onAddToMemo: vi.fn(async () => {}),
   onReturnToLive: vi.fn(),
@@ -286,9 +287,9 @@ describe("InputBar", () => {
       name: "End - move to end of line",
     }));
 
+    // Tmux paging is a server request, so it works with any tmux prefix.
+    expect(props.onScrollPage.mock.calls).toEqual([["up"], ["down"]]);
     expect(onSend.mock.calls).toEqual([
-      ["\x02\x1b[5~"],
-      ["\x1b[6~"],
       ["\x01"],
       ["\x05"],
       ["\x0b"],

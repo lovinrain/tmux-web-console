@@ -14,7 +14,7 @@ import unicodedata
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 from weakref import WeakValueDictionary
 
 # tmux versions may return this separator as either the control byte or the
@@ -94,6 +94,12 @@ TERMINAL_HISTORY_ACTIONS = frozenset(
 )
 COPY_MODE_OR_LIVE = "#{||:#{==:#{pane_mode},},#{==:#{pane_mode},copy-mode}}"
 CANCEL_COPY_MODE = 'if-shell -F "#{==:#{pane_mode},copy-mode}" "send-keys -X cancel"'
+# At the latest output, history looks just like the live view but freezes it and
+# still takes the keyboard. Leave it there, unless text is being selected.
+LEAVE_HISTORY_AT_BOTTOM = (
+    'if-shell -F "#{&&:#{&&:#{==:#{pane_mode},copy-mode},'
+    '#{==:#{scroll_position},0}},#{!=:#{selection_present},1}}" "send-keys -X cancel"'
+)
 # Letters typed while a pane is scrolled back can open a tmux prompt, such as
 # "(goto line)". An open prompt takes every key its client receives, including
 # the private key that carries Muxdeck's own actions. Ctrl+C closes each kind of
@@ -126,6 +132,11 @@ TMUX_CONNECTION_ERROR_MARKERS = (
 )
 
 LOGGER = logging.getLogger("muxdeck")
+
+
+class _DispatchedPane(NamedTuple):
+    pane_id: str
+    in_history: bool
 
 
 class _PaneIdentity(TypedDict):
@@ -1128,7 +1139,8 @@ class TmuxClient:
         client_pid: int,
         session_id: str,
         action: str,
-    ) -> str:
+    ) -> bool:
+        """Scroll or leave tmux history; report whether the pane still shows it."""
         if (
             isinstance(client_pid, bool)
             or not isinstance(client_pid, int)
@@ -1147,14 +1159,15 @@ class TmuxClient:
         client_pid: int,
         session_id: str,
         action: str,
-    ) -> str:
+    ) -> bool:
         commands = {
-            "page-up": "copy-mode -u",
+            # -e also leaves history when the keyboard scrolls to the bottom.
+            "page-up": "copy-mode -e -u",
             "page-down": "send-keys -X page-down",
             # Entering without -u preserves the position when already in copy
             # mode and avoids an initial page jump. Mode commands bypass user
             # bindings and never send arrows to the running application.
-            "line-up": "copy-mode ; send-keys -X scroll-up",
+            "line-up": "copy-mode -e ; send-keys -X scroll-up",
             "line-down": "send-keys -X scroll-down",
             "exit": "send-keys -X cancel",
         }
@@ -1162,13 +1175,18 @@ class TmuxClient:
             mode_condition = COPY_MODE_OR_LIVE
         else:
             mode_condition = "#{==:#{pane_mode},copy-mode}"
-        return await self._dispatch_client_command(
+        command = commands[action]
+        if action != "exit":
+            # Covers copy mode entered without -e, and a pane with no history.
+            command = f"{command} ; {LEAVE_HISTORY_AT_BOTTOM}"
+        pane = await self._dispatch_client_command(
             client_pid,
             session_id,
-            commands[action],
+            command,
             mode_condition,
             rejection_message="tmux client rejected the terminal history action",
         )
+        return pane.in_history
 
     async def submit_terminal_input(
         self, client_pid: int, session_id: str, data: bytes, terminator: str,
@@ -1310,14 +1328,14 @@ class TmuxClient:
                     # finish painting before measuring this wheel event. Its
                     # delayed repaint must not hide a dropped direction change.
                     await asyncio.sleep(CLAUDE_SCROLL_SETTLE_SECONDS)
-                pane_id = await self._dispatch_client_command(
+                pane_id = (await self._dispatch_client_command(
                     client_pid,
                     session_id,
                     commands,
                     condition,
                     rejection_message=rejection_message,
                     cleanup_buffer=buffer_name,
-                )
+                )).pane_id
                 if capture_buffer is None:
                     return pane_id
 
@@ -1356,10 +1374,10 @@ class TmuxClient:
     ) -> str:
         async with self._command_lock(self._history_dispatch_lock):
             try:
-                pane = await self._dispatch_client_command(
+                pane = (await self._dispatch_client_command(
                     client_pid, session_id, f"capture-pane -b {view_buffer} -S 0 -E 0",
                     condition, rejection_message=rejection_message,
-                )
+                )).pane_id
                 # Pin delivery to the pane we inspected, including clients with
                 # an independent active pane. Recheck all guards at dispatch.
                 condition = f"#{{&&:{condition},#{{==:#{{pane_id}},{pane}}}}}"
@@ -1537,7 +1555,7 @@ class TmuxClient:
         *,
         rejection_message: str,
         cleanup_buffer: str | None = None,
-    ) -> str:
+    ) -> _DispatchedPane:
         if not await self.supports_client_key_dispatch():
             return await self._dispatch_pane_command(
                 client_pid,
@@ -1593,7 +1611,7 @@ class TmuxClient:
         success_commands = (
             f"{command} ; "
             f"set-option -gF {result_option} "
-            "'ok:#{client_pid}:#{session_id}:#{pane_id}' ; "
+            "'ok:#{client_pid}:#{session_id}:#{pane_id}:#{pane_mode}' ; "
             f"wait-for -S {wait_channel}"
         )
         rejected_commands = (
@@ -1700,7 +1718,7 @@ class TmuxClient:
         *,
         rejection_message: str,
         cleanup_buffer: str | None = None,
-    ) -> str:
+    ) -> _DispatchedPane:
         """Run a guarded client command on a tmux without `send-keys -K`.
 
         tmux before 3.3 cannot dispatch a key into one client's command
@@ -1736,7 +1754,7 @@ class TmuxClient:
         success_commands = (
             f"{command} ; "
             f"set-option -gF {result_option} "
-            f"'ok:{client_pid}:{session_id}:#{{pane_id}}' "
+            f"'ok:{client_pid}:{session_id}:#{{pane_id}}:#{{pane_mode}}' "
         )
         rejected_commands = (
             f"set-option -gF {result_option} "
@@ -1764,20 +1782,20 @@ class TmuxClient:
     @staticmethod
     def _parse_dispatch_result(
         result: str, client_pid: int, session_id: str, rejection_message: str
-    ) -> str:
+    ) -> _DispatchedPane:
         rows = result.splitlines()
         fields = rows[0].split(":") if len(rows) == 1 else []
         if (
-            len(fields) != 4
+            len(fields) != 5
             or fields[0] != "ok"
             or fields[1] != str(client_pid)
             or fields[2] != session_id
         ):
             raise TmuxError(rejection_message)
-        pane_id = fields[3]
+        pane_id, pane_mode = fields[3:]
         if not pane_id.startswith("%") or not pane_id[1:].isdigit():
             raise TmuxError("tmux did not return the attached client pane")
-        return pane_id
+        return _DispatchedPane(pane_id, pane_mode == "copy-mode")
 
     async def _delete_buffer_exact(self, buffer_name: str) -> None:
         """Delete one tmux buffer, never a longer name that merely starts with it.

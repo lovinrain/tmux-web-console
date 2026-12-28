@@ -51,9 +51,9 @@ overlay to obtain different bindings.
 
 ## Delivery and guards
 
-Tmux Line Up enters copy mode without `-u` and runs `send-keys -X scroll-up`.
-Line Down runs `send-keys -X scroll-down` only in copy mode; at live output it
-is a no-op. These mode commands avoid an initial page jump, work with vi/emacs
+Tmux Line Up enters copy mode with `-e`, without `-u`, and runs `send-keys -X
+scroll-up`. Line Down runs `send-keys -X scroll-down` only in copy mode and
+leaves it at the latest output; at live output it is a no-op. These mode commands avoid an initial page jump, work with vi/emacs
 key bindings, and do not send bytes to application stdin.
 
 App actions use an acknowledged WebSocket request with an allowed delivery

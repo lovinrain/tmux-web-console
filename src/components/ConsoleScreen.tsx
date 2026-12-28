@@ -1842,7 +1842,9 @@ export function ConsoleScreen({
       return next;
     });
   }, [scrollTargetKey]);
-  const historyNavigation = useCallback((action: TerminalHistoryAction, result: TerminalHistoryResult) => {
+  const historyNavigation = useCallback((
+    action: TerminalHistoryAction, result: TerminalHistoryResult, inHistory?: boolean,
+  ) => {
     if (action === "line-up") updatePendingTmuxScroll(-1);
     const lineRequests = lineScrollRequestsRef.current.get(scrollTargetKey);
     const requestIndex = lineRequests?.findIndex((request) => request.action === action) ?? -1;
@@ -1850,7 +1852,7 @@ export function ConsoleScreen({
     if (lineRequests?.length === 0) lineScrollRequestsRef.current.delete(scrollTargetKey);
     lineRequest?.resolve(result === "accepted");
     if (result === "accepted") {
-      if (action === "exit") forgetTmuxScrollTarget();
+      if (action === "exit" || inHistory === false) forgetTmuxScrollTarget();
       // Other paging/line clicks do not prove copy mode was exited. Discard
       // earlier line acknowledgments only after Live, native success, or a
       // different attachment; keep their real tmux state for the Live action.
@@ -3610,6 +3612,9 @@ export function ConsoleScreen({
         preferredScrollMode={preferredScrollMode}
         preferredScrollLabel={classification.label}
         onScrollUsed={trackScrollUsed}
+        onScrollPage={(direction) => (
+          terminalRef.current?.navigateHistory(direction === "up" ? "page-up" : "page-down") ?? false
+        )}
         onScrollLine={scrollTerminalLine}
         applicationScrollProfile={nativeScrollProfile}
         onScrollApplication={scrollApplication}

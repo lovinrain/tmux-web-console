@@ -145,6 +145,8 @@ async def test_real_tmux_websocket_input_output_resize_history_and_titles(
             await asyncio.sleep(0.05)
         assert size == "74x22"
 
+        history_states: list[bool | None] = []
+
         async def request_history(action: str) -> dict:
             await websocket.send_json({"type": "history", "action": action})
             deadline = asyncio.get_running_loop().time() + 5
@@ -158,6 +160,7 @@ async def test_real_tmux_websocket_input_output_resize_history_and_titles(
                         "historyAck",
                         "historyNack",
                     }:
+                        history_states.append(payload.pop("inHistory", None))
                         return payload
             raise AssertionError(f"missing history response for {action}")
 
@@ -232,16 +235,23 @@ async def test_real_tmux_websocket_input_output_resize_history_and_titles(
                 "action": "line-up",
             }
             assert int(pane_format("#{scroll_position}")) == expected_position
-        for expected_position in (2, 1, 0, 0):
+        for expected_position in (2, 1):
             assert await request_history("line-down") == {
                 "type": "historyAck",
                 "action": "line-down",
             }
             assert int(pane_format("#{scroll_position}")) == expected_position
-        assert await request_history("exit") == {
+        # Reaching the latest output leaves history without pressing Live.
+        assert await request_history("line-down") == {
             "type": "historyAck",
+            "action": "line-down",
+        }
+        assert pane_format("#{pane_in_mode}") == "0"
+        assert await request_history("exit") == {
+            "type": "historyNack",
             "action": "exit",
         }
+        assert history_states == [None, True, True, True, True, True, False, None]
         assert await asyncio.to_thread(
             subprocess.check_output, [*tmux, "capture-pane", "-p", "-t", pane_id]
         ) == original_screen
