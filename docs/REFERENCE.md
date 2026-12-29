@@ -212,6 +212,11 @@ The history actions are available while the terminal connection is live; `Focus`
 / `Exit` remains available even during a reconnect. Use Scrollback for a separate
 retained snapshot.
 
+In full-screen Grok, `Live` leaves tmux history and uses Page Down to resume
+following the conversation. This works with the ordinary prompt or the transcript
+focused and preserves an unsent prompt. Close any completion menu first, since it
+can take Page Down. In Grok's inline mode, `Live` only leaves tmux history.
+
 While these controls show tmux history, text typed or pasted into the terminal
 goes to `Staged input` and the view stays where it is. The text used to run
 tmux's copy-mode commands instead of reaching the agent. `Send + Enter` then
@@ -653,8 +658,9 @@ submissions. Only the preview URL permits reads without the console cookie;
 it never grants access to other directories or console operations. Treat that
 temporary URL as private. Every asset request rechecks the live session/pane
 identity and directory boundary. Hidden files, directory listings, unsupported
-file types, and symlinks escaping the directory are refused. HTML/code/JSON
-are capped at 10 MiB, images/fonts/Wasm at 25 MiB, and media at 50 MiB. Absolute
+file types, and symlinks escaping the directory are refused. HTML and HTM documents
+are capped at 30 MiB, scripts, styles and JSON at 10 MiB, images/fonts/Wasm at
+25 MiB, and media at 50 MiB. Absolute
 site-root asset paths, backend applications, and general external API calls
 are not supported by this preview.
 
@@ -1282,6 +1288,13 @@ the workspace record or URL. `Ctrl+Shift+S` quickly hides or restores the sessio
 tabs, including the left rail, without changing that orientation preference.
 Compact mobile layouts keep their horizontal/Overview navigation regardless of the
 desktop preference.
+
+In **Side tabs** or the Mac **Navigator**, click **Download navigator PNG** in
+the top toolbar. You can also search for `screenshot` in the command palette.
+Muxdeck saves one image of the navigator, including rows above and below the
+viewport. Groups and folds stay as shown. Expand them first to include their
+contents. Very large lists scale down to fit the browser's canvas limits.
+The export runs locally and excludes the terminal and input controls.
 
 Session tabs show the coding agent's brand icon at the end of the title: OpenAI
 for Codex, Anthropic for Claude, and the Grok, Cursor, or GitHub Copilot mark.

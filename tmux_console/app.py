@@ -6744,6 +6744,7 @@ def create_app(
                             continue
                         direction = payload.get("direction")
                         profile = payload.get("profile")
+                        grok_live = profile == "grok" and direction == "live"
                         profiles = {"claude": "claude", "codex": "codex", "copilot": "alt-wheel", "grok": "wheel", "wheel": "wheel"}
                         result: dict[str, object] = {
                             "type": "applicationScrollNack",
@@ -6752,12 +6753,17 @@ def create_app(
                         }
                         if (
                             isinstance(direction, str)
-                            and direction in {"up", "down"}
+                            and (direction in {"up", "down"} or grok_live)
                             and isinstance(profile, str)
                             and profile in profiles
                         ):
                             try:
-                                if (
+                                if grok_live:
+                                    scroll_pane = await app[TMUX_KEY].navigate_application_scroll(
+                                        bridge.client_pid, session.id, direction, profile,
+                                        expected_pane=payload.get("paneId"),
+                                    )
+                                elif (
                                     profile == "claude"
                                     and continuation is not None
                                     and continuation[0] == direction
@@ -6774,6 +6780,8 @@ def create_app(
                             except (TmuxError, ValueError) as error:
                                 LOGGER.debug("Application scrolling failed for client %s: %s", bridge.client_pid, error)
                                 result["message"] = (
+                                    "Could not return to live output. Check the active Grok pane and try Live again."
+                                    if grok_live else
                                     "Codex could not scroll. Use its full-screen conversation or Ctrl+T "
                                     "transcript; inline output uses the tmux controls."
                                     if profile == "codex" else

@@ -42,7 +42,7 @@ const liveTerminalHandle = vi.hoisted(() => ({
   focus: vi.fn(),
   redraw: vi.fn(() => true),
   navigateHistory: vi.fn((_action: "page-up" | "page-down" | "line-up" | "line-down" | "exit") => true),
-  scrollApplication: vi.fn(async (_direction: "up" | "down", _profile: "claude" | "codex" | "copilot" | "grok" | "wheel"): Promise<ApplicationScrollResult> => ({ status: "accepted", paneId: "%1" })),
+  scrollApplication: vi.fn(async (_direction: "up" | "down" | "live", _profile: "claude" | "codex" | "copilot" | "grok" | "wheel", _paneId?: string): Promise<ApplicationScrollResult> => ({ status: "accepted", paneId: "%1" })),
   jumpToLive: vi.fn(),
 }));
 const liveTerminalState = vi.hoisted(() => ({
@@ -1542,7 +1542,7 @@ describe("ConsoleScreen session identity", () => {
       ...session(null, "next"),
       id: "$2",
       activePaneId: "%2",
-      panes: [{ ...pane(), id: "%2", command: "grok", title: "Grok" }],
+      panes: [{ ...pane(), id: "%2", command: "copilot", title: "Copilot" }],
     };
     vi.mocked(listSessions).mockResolvedValue([firstSession, nextSession]);
     const view = renderWithTheme(
@@ -1580,7 +1580,7 @@ describe("ConsoleScreen session identity", () => {
     "continues %s application paging without changing its recommendation or old saved preferences",
     async (kind) => {
       window.localStorage.setItem("muxdeck-agent-scroll-preferences", JSON.stringify({ [kind]: "tmux" }));
-      const agentSession = { ...session(), panes: [{ ...pane(), command: kind, title: kind }] };
+      const agentSession = { ...session(), panes: [{ ...pane(), command: kind, title: kind, alternate_on: true }] };
       renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={agentSession} onBack={vi.fn()} />);
       for (const control of screen.getAllByRole("button", { name: "Application Scroll Up" })) {
         expect(control).toBeDisabled();
@@ -1619,8 +1619,11 @@ describe("ConsoleScreen session identity", () => {
       await act(async () => fireEvent.click(within(groups[0]).getByRole("button", { name: "Application Scroll Down" })));
       expect(liveTerminalHandle.send).toHaveBeenCalledWith("\x1b[5~");
       expect(liveTerminalHandle.scrollApplication).toHaveBeenLastCalledWith("down", kind);
-      fireEvent.click(screen.getByRole("button", { name: "Return to live terminal" }));
-      expect(liveTerminalHandle.send).toHaveBeenLastCalledWith("\x1b[1;5F");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Return to live terminal" })));
+      if (kind === "grok") {
+        expect(liveTerminalHandle.scrollApplication).toHaveBeenLastCalledWith("live", "grok", "%1");
+        expect(liveTerminalHandle.send.mock.calls).toEqual([["\x1b[5~"]]);
+      } else expect(liveTerminalHandle.send).toHaveBeenLastCalledWith("\x1b[1;5F");
       expect(JSON.parse(window.localStorage.getItem("muxdeck-agent-scroll-preferences") || "{}")).toEqual({ [kind]: "tmux" });
     },
   );
@@ -1716,6 +1719,31 @@ describe("ConsoleScreen session identity", () => {
         else expect(button).toBeDisabled();
       }
     }
+  });
+
+  it("only leaves tmux history for inline Grok, even if copy mode is already closed", () => {
+    const grok = { ...session(), panes: [{ ...pane(), command: "grok", alternate_on: false }] };
+    renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={grok} onBack={vi.fn()} />);
+    act(() => liveTerminalState.onStateChange?.("live"));
+    fireEvent.click(screen.getByRole("button", { name: "Return to live terminal" }));
+    expect(liveTerminalHandle.navigateHistory).toHaveBeenCalledWith("exit");
+    act(() => liveTerminalState.onHistoryNavigation?.("exit", "rejected"));
+    expect(liveTerminalHandle.scrollApplication).not.toHaveBeenCalled();
+    expect(liveTerminalHandle.send).not.toHaveBeenCalled();
+  });
+
+  it("requests Grok Live even from tmux history and reports a changed pane without sending keys", async () => {
+    const grok = { ...session(), panes: [{ ...pane(), command: "grok", alternate_on: true }] };
+    renderWithTheme(<ConsoleScreen sessionName="test" sessionSnapshot={grok} onBack={vi.fn()} />);
+    act(() => liveTerminalState.onStateChange?.("live"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Tmux Page Up" })[0]);
+    liveTerminalHandle.scrollApplication.mockResolvedValueOnce({ status: "rejected", message: "Grok pane changed" });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Focus live terminal input" })));
+    expect(liveTerminalHandle.scrollApplication).toHaveBeenCalledWith("live", "grok", "%1");
+    expect(liveTerminalHandle.send).not.toHaveBeenCalled();
+    expect(screen.getByText("Grok pane changed")).toHaveAttribute("role", "status");
+    expect(liveTerminalHandle.jumpToLive).toHaveBeenCalledOnce();
+    expect(liveTerminalHandle.focus).toHaveBeenCalledOnce();
   });
 
   it("returns Claude's application scroll view to live with Ctrl+End", async () => {

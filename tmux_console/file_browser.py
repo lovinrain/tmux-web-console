@@ -21,7 +21,7 @@ MAX_IMAGE_PREVIEW_BYTES = 25 * 1024 * 1024
 MAX_PDF_PREVIEW_BYTES = 50 * 1024 * 1024
 # HTML is rendered in an isolated browser document. Keep the response bounded
 # so opening a generated report cannot turn into an unbounded file transfer.
-MAX_HTML_PREVIEW_BYTES = 10 * 1024 * 1024
+MAX_HTML_PREVIEW_BYTES = 30 * 1024 * 1024
 MAX_SVG_PREVIEW_BYTES = 5 * 1024 * 1024
 PDF_HEADER_SCAN_BYTES = 1_024
 MAX_FILE_UPLOAD_BYTES = 12 * 1024 * 1024
@@ -1589,7 +1589,7 @@ def resolve_file_html_preview(
         )
     if target_stat.st_size > MAX_HTML_PREVIEW_BYTES:
         raise FileBrowserHtmlTooLargeError(
-            "HTML document exceeds the 10 MiB preview limit"
+            f"HTML document exceeds the {MAX_HTML_PREVIEW_BYTES // (1024 * 1024)} MiB preview limit"
         )
     return FileBrowserHtmlPreview(path=target, name=parts[-1])
 

@@ -106,6 +106,8 @@ async def test_application_scroll_encodes_only_allowed_wheel_profiles(
         (4321, "$7", ["up"], "wheel"),
         (4321, "$7", "up", "raw"),
         (4321, "$7", "up", ["wheel"]),
+        (4321, "$7", "live", "grok"),  # Missing the pinned pane.
+        (4321, "$7", "live", "wheel"),
     ],
 )
 async def test_application_scroll_rejects_invalid_requests_before_tmux(
@@ -117,6 +119,57 @@ async def test_application_scroll_rejects_invalid_requests_before_tmux(
             client_pid, session_id, direction, profile
         )
     assert tmux.calls == []
+
+
+@pytest.mark.parametrize(("screens", "pages"), [
+    (["▲\noutput\n▼", "▲\nlatest"], [8, 32]),
+    (["header\none", "header\ntwo", "header\ntwo"], [8, 32, 128]),
+])
+async def test_grok_live_pages_only_the_attached_grok_until_following(monkeypatch, screens, pages):
+    monkeypatch.setattr("tmux_console.tmux.GROK_SCROLL_SETTLE_SECONDS", 0)
+
+    class GrokTmux(RecordingScrollTmux):
+        async def run(self, args):
+            if args[0] == "capture-pane":
+                assert args == ["capture-pane", "-p", "-t", "%12"]
+                return screens.pop(0)
+            return await super().run(args)
+
+    tmux = GrokTmux()
+    load = AsyncMock(return_value="")
+    monkeypatch.setattr(tmux, "_run_command", load)
+    assert await tmux.navigate_application_scroll(
+        4321, "$7", "live", "grok", expected_pane="%12",
+    ) == "%12"
+    assert [call.kwargs["input_data"] for call in load.await_args_list] == [
+        b"\x1b[6~" * count for count in pages
+    ]
+    dispatches = [call for call in tmux.calls if "if-shell" in call]
+    assert len(dispatches) == len(pages)
+    for call in dispatches:
+        index = call.index("if-shell") + 2
+        condition, command = call[index:index + 2]
+        for guard in ("#{pane_id},%12", "#{pane_current_command},grok", "#{alternate_on}",
+                      "#{pane_input_off}", "#{pane_dead}", "#{client_pid},4321", "#{session_id},$7"):
+            assert guard in condition
+        assert command.index("send-keys -X cancel") < command.index("paste-buffer -r -d")
+
+
+async def test_grok_live_stops_if_a_menu_takes_the_page_keys(monkeypatch):
+    monkeypatch.setattr("tmux_console.tmux.GROK_SCROLL_SETTLE_SECONDS", 0)
+
+    class BlockedGrok(RecordingScrollTmux):
+        async def run(self, args):
+            if args[0] == "capture-pane":
+                return "header\nunchanged\n▼"
+            return await super().run(args)
+
+    tmux = BlockedGrok()
+    load = AsyncMock(return_value="")
+    monkeypatch.setattr(tmux, "_run_command", load)
+    with pytest.raises(TmuxError, match="did not reach"):
+        await tmux.navigate_application_scroll(4321, "$7", "live", "grok", expected_pane="%12")
+    assert load.await_count == 2
 
 
 async def test_application_scroll_rejection_cleans_private_resources(monkeypatch):

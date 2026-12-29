@@ -54,7 +54,7 @@ export interface LiveTerminalHandle {
   focus: () => void;
   redraw: () => boolean;
   navigateHistory: (action: TerminalHistoryAction) => boolean;
-  scrollApplication: (direction: "up" | "down", profile: ApplicationScrollProfile) => Promise<ApplicationScrollResult>;
+  scrollApplication: (direction: "up" | "down" | "live", profile: ApplicationScrollProfile, paneId?: string) => Promise<ApplicationScrollResult>;
   jumpToLive: () => void;
 }
 
@@ -540,7 +540,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         }
         return sent;
       },
-      scrollApplication(direction, profile) {
+      scrollApplication(direction, profile, paneId) {
         const socket = socketRef.current;
         if (socket?.readyState !== WebSocket.OPEN) {
           return Promise.resolve({ status: "disconnected", message: "The terminal is disconnected." });
@@ -553,7 +553,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
           }, 8_000);
           applicationScrollRequestsRef.current.set(id, { socket, resolve, timer });
           try {
-            socket.send(JSON.stringify({ type: "applicationScroll", id, direction, profile }));
+            socket.send(JSON.stringify({ type: "applicationScroll", id, direction, profile, paneId }));
           } catch {
             window.clearTimeout(timer);
             applicationScrollRequestsRef.current.delete(id);

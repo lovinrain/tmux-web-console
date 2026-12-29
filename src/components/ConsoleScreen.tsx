@@ -1060,7 +1060,8 @@ export function ConsoleScreen({
   const applicationReturnMode = applicationScrollTargets.has(scrollTargetKey)
     ? "application"
     : preferredScrollMode;
-  const returnScrollMode = tmuxScrollTargets.has(scrollTargetKey)
+  const returnScrollMode = (scrollAgentKind === "grok" && !pane?.alternate_on)
+    || tmuxScrollTargets.has(scrollTargetKey)
     || pendingTmuxScrollTargets.has(scrollTargetKey)
     ? "tmux"
     : applicationReturnMode;
@@ -1893,33 +1894,13 @@ export function ConsoleScreen({
       const active = activeScrollTargetRef.current;
       if (
         !openCodeFullScreen
+        && scrollAgentKind !== "grok"
         && active.scrollTargetKey === scrollTargetKey
         && active.connection === "live"
         && active.applicationReturnMode === "application"
       ) terminalRef.current?.send(CTRL_END_SEQUENCE);
     }
-  }, [forgetTmuxScrollTarget, openCodeFullScreen, rememberTmuxScrollTarget, scrollTargetKey, updatePendingTmuxScroll]);
-  const returnToLiveTerminal = useCallback(() => {
-    if (heldView.snapshot) {
-      heldView.release();
-      onSessionRead?.(sessionName);
-    }
-    tmuxScrollResetVersionRef.current = ++scrollActionVersionRef.current;
-    setApplicationScrollMessage(null);
-    if (returnScrollMode === "tmux" || openCodeFullScreen) {
-      terminalRef.current?.navigateHistory("exit");
-    }
-    // The terminal socket handles the copy-mode exit before OpenCode's End key.
-    if (openCodeFullScreen || returnScrollMode === "application") {
-      terminalRef.current?.send(openCodeFullScreen ? END_SEQUENCE : CTRL_END_SEQUENCE);
-    }
-    terminalRef.current?.jumpToLive();
-    if (heldView.snapshot) {
-      window.requestAnimationFrame(() => {
-        if (activeScrollTargetRef.current.scrollTargetKey === scrollTargetKey) terminalRef.current?.focus();
-      });
-    } else terminalRef.current?.focus();
-  }, [heldView.snapshot, heldView.release, onSessionRead, openCodeFullScreen, returnScrollMode, scrollTargetKey, sessionName]);
+  }, [forgetTmuxScrollTarget, openCodeFullScreen, rememberTmuxScrollTarget, scrollAgentKind, scrollTargetKey, updatePendingTmuxScroll]);
   const trackScrollUsed = useCallback((mode: AgentScrollMode) => {
     scrollActionVersionRef.current += 1;
     setApplicationScrollMessage(null);
@@ -1964,17 +1945,19 @@ export function ConsoleScreen({
     // than the terminal can handle, including when the connection is slow.
     return completion;
   }, [scrollTargetKey, updatePendingTmuxScroll]);
-  const scrollApplication = useCallback(async (direction: "up" | "down"): Promise<boolean> => {
+  const scrollApplication = useCallback(async (direction: "up" | "down" | "live"): Promise<boolean> => {
     if (
       connection !== "live"
-      || applicationScrollRequestsRef.current.has(scrollTargetKey)
+      || (direction !== "live" && applicationScrollRequestsRef.current.has(scrollTargetKey))
     ) return false;
     const version = ++scrollActionVersionRef.current;
     applicationScrollRequestsRef.current.set(scrollTargetKey, version);
     setApplicationScrollPendingTargets((current) => new Set([...current, scrollTargetKey]));
     setApplicationScrollMessage(null);
     try {
-      const result = await terminalRef.current?.scrollApplication(direction, nativeScrollProfile);
+      const result = direction === "live"
+        ? await terminalRef.current?.scrollApplication("live", "grok", pane?.id)
+        : await terminalRef.current?.scrollApplication(direction, nativeScrollProfile);
       const active = activeScrollTargetRef.current;
       if (
         active.scrollTargetKey !== scrollTargetKey
@@ -2017,6 +2000,33 @@ export function ConsoleScreen({
     }
     return false;
   }, [connection, forgetTmuxScrollTarget, nativeScrollProfile, pane?.id, trackScrollUsed, scrollTargetKey]);
+  const returnToLiveTerminal = useCallback(() => {
+    if (heldView.snapshot) {
+      heldView.release();
+      onSessionRead?.(sessionName);
+    }
+    tmuxScrollResetVersionRef.current = ++scrollActionVersionRef.current;
+    setApplicationScrollMessage(null);
+    if (scrollAgentKind === "grok" && pane?.alternate_on) {
+      // The guarded Grok action leaves tmux copy mode before paging the TUI.
+      void scrollApplication("live");
+    } else {
+      if (returnScrollMode === "tmux" || openCodeFullScreen) {
+        terminalRef.current?.navigateHistory("exit");
+      }
+      // The terminal socket handles the copy-mode exit before OpenCode's End key.
+      if (openCodeFullScreen || returnScrollMode === "application") {
+        terminalRef.current?.send(openCodeFullScreen ? END_SEQUENCE : CTRL_END_SEQUENCE);
+      }
+    }
+    terminalRef.current?.jumpToLive();
+    if (heldView.snapshot) {
+      window.requestAnimationFrame(() => {
+        if (activeScrollTargetRef.current.scrollTargetKey === scrollTargetKey) terminalRef.current?.focus();
+      });
+    } else terminalRef.current?.focus();
+  }, [heldView.snapshot, heldView.release, onSessionRead, openCodeFullScreen, pane?.alternate_on,
+    returnScrollMode, scrollAgentKind, scrollApplication, scrollTargetKey, sessionName]);
   const scrollRecommendedTerminal = useCallback(
     (direction: "up" | "down") => scrollTerminal(direction, preferredScrollMode),
     [preferredScrollMode, scrollTerminal],

@@ -292,9 +292,10 @@ def test_pdf_preview_is_signature_checked_and_capped(tmp_path, monkeypatch):
         )
 
 
-def test_html_preview_is_extension_checked_and_size_limited(tmp_path, monkeypatch):
+def test_html_preview_is_extension_checked_and_size_limited(tmp_path):
     document = tmp_path / "report.HTML"
-    document.write_bytes(HTML_BYTES)
+    with document.open("wb") as output:
+        output.truncate(30 * 1024 * 1024)
     disguised = tmp_path / "report.txt"
     disguised.write_bytes(HTML_BYTES)
 
@@ -316,10 +317,11 @@ def test_html_preview_is_extension_checked_and_size_limited(tmp_path, monkeypatc
             boundary=None,
         )
 
-    monkeypatch.setattr(file_browser, "MAX_HTML_PREVIEW_BYTES", len(HTML_BYTES) - 1)
+    with document.open("ab") as output:
+        output.write(b"x")
     with pytest.raises(
         file_browser.FileBrowserHtmlTooLargeError,
-        match="10 MiB preview limit",
+        match="30 MiB preview limit",
     ):
         file_browser.resolve_file_html_preview(
             str(tmp_path),

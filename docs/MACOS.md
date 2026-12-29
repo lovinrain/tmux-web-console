@@ -41,6 +41,11 @@ remembers the last custom URL, and each open window keeps its own server.
 3. Select a session or pane view in the navigator to show it in the paired
    window. Use macOS window controls to move, tile, or resize either window.
 
+Use **Download navigator PNG** in the Navigator toolbar to save the entire
+scrolling navigator as one image. This also works in the Control Window and
+leaves out the separate controls and draft. Expand any groups or folds you
+want to show before saving.
+
 Choose **Window → Keep Navigator on Top** from either half of a split to keep
 its Navigator above other apps’ windows on the same desktop. A checkmark shows
 when the Navigator is pinned. Choose the command again to unpin it.

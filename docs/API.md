@@ -1383,6 +1383,12 @@ size remains subject to the application's settings. Codex 0.178.0 defaults
 to one row. Inline Codex output
 rejects the request with guidance to use tmux controls or its Ctrl+T transcript.
 
+Full-screen Grok also accepts `direction: "live"` with `profile: "grok"` and
+the current `paneId`. It leaves tmux copy mode and pages the conversation down
+in bounded batches. Each batch checks the attachment, pane ID, foreground
+command, alternate screen and input state. A changed target or exhausted
+page budget produces an `applicationScrollNack`.
+
 ## Current limits
 
 Do not hard-code these where discovery is possible. Read

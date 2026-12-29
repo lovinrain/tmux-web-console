@@ -23,6 +23,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ArrowUpIcon,
+  CaptureIcon,
   CheckIcon,
   CloseIcon,
   EditIcon,
@@ -83,6 +84,7 @@ import { WorkspaceSaveDialog } from "./WorkspaceSaveDialog";
 import { WorkspaceSessionAddDialog } from "./WorkspaceSessionAddDialog";
 
 import { buildWorkspaceCommands } from "./workspaceNavigation/commands";
+import { downloadNavigatorPng } from "./workspaceNavigation/navigatorPng";
 import { MOBILE_WORKSPACE_OVERVIEW_CONTROL_ID } from "./workspaceNavigation/constants";
 import { ActivePaneSessionContext } from "./workspaceNavigation/context";
 import { EMPTY_SESSION_PARENTS, sessionTreeContext, sessionTreeStyle, STATE_LABELS, tabTitle, WORKSPACE_PERSISTENCE_COPY, workspaceIdentityName, workspaceSessionState } from "./workspaceNavigation/presentation";
@@ -314,6 +316,8 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
   const [recentsQuery, setRecentsQuery] = useState("");
   const [reorderAnnouncement, setReorderAnnouncement] = useState("");
   const [windowActionError, setWindowActionError] = useState("");
+  const [exportingNavigator, setExportingNavigator] = useState(false);
+  const [exportError, setExportError] = useState("");
   const [selectedWorkspaceTabs, setSelectedWorkspaceTabs] = useState<string[]>([]);
   const [foldSelectionMode, setFoldSelectionMode] = useState(false);
   const unfoldFocusRef = useRef<string | null>(null);
@@ -1904,6 +1908,19 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
     );
   };
 
+  const exportNavigator = async () => {
+    if (exportingNavigator || !navigationRef.current) return;
+    setExportError("");
+    setExportingNavigator(true);
+    try {
+      await downloadNavigatorPng(navigationRef.current);
+    } catch {
+      setExportError("Could not save the navigator image. Try again or use a narrower navigator.");
+    } finally {
+      setExportingNavigator(false);
+    }
+  };
+
   const commandPaletteCommands = buildWorkspaceCommands({
     standalone,
     activeSession,
@@ -1932,6 +1949,7 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
     onRequestRenameWorkspace: canRenameWorkspace
       ? () => setRenameDialogOpen(true)
       : undefined,
+    onExportNavigator: orientation === "vertical" && tabsVisible ? exportNavigator : undefined,
     onCreateTabGroup: canCreateGroup
       ? () => openGroupDialog(null, activeSession, null)
       : undefined,
@@ -2231,6 +2249,16 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
                   {paneLayouts.length > 0 && <strong>{paneLayouts.length}</strong>}
                 </button>
               )}
+              <button
+                type="button"
+                disabled={exportingNavigator}
+                aria-busy={exportingNavigator}
+                aria-label="Download navigator PNG"
+                title={exportingNavigator ? "Creating navigator PNG…" : "Download the full navigator as a PNG, including offscreen rows"}
+                onClick={exportNavigator}
+              >
+                <CaptureIcon /><span>Navigator PNG</span>
+              </button>
             </>
           )}
           </div>
@@ -2796,6 +2824,11 @@ export function SessionWorkspaceNavigation(props: SessionWorkspaceNavigationProp
         </nav>
       </div>
 
+      <WorkspaceWindowActionError
+        message={exportError}
+        dismissLabel="Dismiss navigator export error"
+        onDismiss={() => setExportError("")}
+      />
       <WorkspaceWindowActionError
         message={windowActionError}
         onDismiss={() => setWindowActionError("")}

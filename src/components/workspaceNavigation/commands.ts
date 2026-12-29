@@ -36,6 +36,7 @@ export interface WorkspaceCommandContext {
   onSelect: (sessionName: string) => void;
   onRequestSaveWorkspace?: () => void;
   onRequestRenameWorkspace?: () => void;
+  onExportNavigator?: () => void;
   onCreateTabGroup?: () => void;
   onSortTabsByWorkingState?: () => void;
   onToggleTabActions?: () => void;
@@ -65,6 +66,7 @@ export function buildWorkspaceCommands({
   onSelect,
   onRequestSaveWorkspace,
   onRequestRenameWorkspace,
+  onExportNavigator,
   onCreateTabGroup,
   onSortTabsByWorkingState,
   onToggleTabActions,
@@ -365,6 +367,16 @@ export function buildWorkspaceCommands({
       run: onOpenDashboard,
     },
   ];
+  if (onExportNavigator) {
+    commands.push({
+      id: "workspace-download-navigator",
+      label: "Download navigator PNG",
+      description: "Save the full side tab list, including offscreen rows.",
+      category: "Workspace",
+      keywords: ["screenshot", "capture", "image", "export", "sidebar"],
+      run: onExportNavigator,
+    });
+  }
   if (onRequestSaveWorkspace) {
     commands.push({
       id: "workspace-save",

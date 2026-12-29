@@ -879,6 +879,19 @@ describe("SessionWorkspaceNavigation", () => {
     expect(props.onOpenRecents).toHaveBeenCalledOnce();
   });
 
+  it("finds the navigator export by screenshot and recovers when there is no visible layout", async () => {
+    render(<SessionWorkspaceNavigation {...navigationProps({ orientation: "vertical" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open command palette" }));
+    const search = screen.getByRole("combobox", { name: "Search commands" });
+    fireEvent.change(search, { target: { value: "screenshot" } });
+    fireEvent.click(screen.getByRole("option", { name: /Download navigator PNG/ }));
+    // JSDOM has no visible layout to capture.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the navigator image");
+    expect(screen.getByRole("button", { name: "Download navigator PNG" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss navigator export error" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("fuzzy-searches and runs desktop commands and open tabs", async () => {
     const onToggleConsoleControls = vi.fn();
     const props = navigationProps({ onToggleConsoleControls });

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from tmux_console.file_browser import (
+    MAX_HTML_PREVIEW_BYTES,
     FileBrowserContentTooLargeError,
     FileBrowserHtmlPreview,
     FileBrowserPathOutsideRootError,
@@ -206,7 +207,8 @@ def test_directories_and_nonregular_files_are_not_preview_assets(document):
 
 @pytest.mark.parametrize(
     ("suffix", "limit"),
-    [(".html", MAX_PREVIEW_CODE_BYTES), (".js", MAX_PREVIEW_CODE_BYTES),
+    [(".html", MAX_HTML_PREVIEW_BYTES), (".htm", MAX_HTML_PREVIEW_BYTES),
+     (".js", MAX_PREVIEW_CODE_BYTES),
      (".mjs", MAX_PREVIEW_CODE_BYTES), (".css", MAX_PREVIEW_CODE_BYTES),
      (".json", MAX_PREVIEW_CODE_BYTES), (".png", MAX_PREVIEW_ASSET_BYTES),
      (".wasm", MAX_PREVIEW_ASSET_BYTES), (".mp4", MAX_PREVIEW_MEDIA_BYTES)],

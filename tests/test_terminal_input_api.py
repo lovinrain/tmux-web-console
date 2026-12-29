@@ -234,6 +234,8 @@ async def test_application_scroll_validates_profiles_and_reports_guard_rejection
             ("codex", "down", "applicationScrollNack"),
             ("grok", "up", "applicationScrollAck"),
             ("grok", "down", "applicationScrollNack"),
+            ("grok", "live", "applicationScrollAck"),
+            ("wheel", "live", "applicationScrollNack"),
             ("wheel", "up", "applicationScrollAck"),
             ("wheel", "down", "applicationScrollNack"),
             ("shell", "up", "applicationScrollNack"),
@@ -244,12 +246,15 @@ async def test_application_scroll_validates_profiles_and_reports_guard_rejection
             await ws.send_json({
                 "type": "applicationScroll", "id": str(index),
                 "profile": profile, "direction": direction,
+                "paneId": "%9",
             })
             response = await asyncio.wait_for(ws.receive_json(), 1)
             assert response["type"] == expected
             assert response["id"] == str(index)
             if expected == "applicationScrollAck":
                 assert response["paneId"] == "%9"
+                if direction == "live":
+                    assert tmux.scroll_verifications[-1] == ("%9", True)
             else:
                 assert response["message"]
                 if profile == "codex":
@@ -262,6 +267,7 @@ async def test_application_scroll_validates_profiles_and_reports_guard_rejection
             (4321, "$1", "down", "codex"),
             (4321, "$1", "up", "wheel"),
             (4321, "$1", "down", "wheel"),
+            (4321, "$1", "live", "grok"),
             (4321, "$1", "up", "wheel"),
             (4321, "$1", "down", "wheel"),
         ]

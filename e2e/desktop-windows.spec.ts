@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { SavedWorkspace } from "../src/api";
 import { WINDOW_THEME_REQUEST_EVENT } from "../src/desktopWindow";
@@ -327,6 +328,63 @@ test("the Navigator keeps grouped tabs in the original tree on wide windows with
   expect(child.x).toBeGreaterThan(parent.x);
   expect(child.width).toBeLessThan(parent.width);
   await expect(childRow.getByRole("button", { name: `Close ${beta} quick tab` })).toBeVisible();
+});
+
+test("the Navigator PNG includes offscreen rows in order and preserves the current view", async ({ page, context }, info) => {
+  const tabs = [alpha, beta, ...Array.from({ length: 34 }, (_, i) => `session-${i + 1}`), gamma];
+  const response = await context.request.post("/mux/api/workspaces", {
+    data: {
+      name: "Navigator export", tabs, activeSession: alpha, parents: { [beta]: alpha },
+      groups: [{ id: "review", name: "Review", color: "cyan", tabs: [alpha, beta], collapsed: false }],
+    },
+  });
+  expect(response.ok()).toBe(true);
+  const { workspace } = await response.json() as { workspace: SavedWorkspace };
+  workspaceIds.push(workspace.id);
+  await page.setViewportSize({ width: 420, height: 680 });
+  await page.addInitScript(setPresentation, { view: "navigation", pair });
+  await page.goto(`/mux/session/${alpha}?workspace=${workspace.id}`);
+  const rail = nav(page);
+  const viewport = rail.locator(".workspace-tab-viewport");
+  await expect(rail.getByRole("tab")).toHaveCount(tabs.length);
+  // Give the end rows distinct colors so that a blank or clipped PNG fails.
+  const original = await viewport.evaluate(element => {
+    const rows = element.querySelectorAll<HTMLElement>(".workspace-tab");
+    rows[0].style.background = "#ff00ff";
+    rows[rows.length - 1].style.background = "#00ff00";
+    element.scrollTop = element.scrollHeight / 2;
+    return { top: element.scrollTop, height: element.scrollHeight };
+  });
+  const downloading = page.waitForEvent("download");
+  await rail.getByRole("button", { name: "Download navigator PNG" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("muxdeck-navigator.png");
+  await download.saveAs(info.outputPath("navigator.png"));
+  const png = readFileSync((await download.path())!);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  const markers = await page.evaluate(async data => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 0, 0);
+    const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+    const markerY = (r: number, g: number, b: number) => {
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] === r && pixels[i + 1] === g && pixels[i + 2] === b) return Math.floor(i / 4 / image.width);
+      }
+      return -1;
+    };
+    return { width: image.width, first: markerY(255, 0, 255), last: markerY(0, 255, 0) };
+  }, png.toString("base64"));
+  expect(markers.width).toBe((await rail.boundingBox())!.width);
+  expect(markers.first).toBeGreaterThan(0);
+  expect(markers.last - markers.first).toBeGreaterThan(original.height * 0.8);
+  await expect(viewport).toHaveJSProperty("scrollTop", original.top);
+  await expect(tab(page, alpha)).toHaveAttribute("aria-selected", "true");
 });
 
 test("the Navigator follows display title edits in the paired session window", async ({ page, context }) => {

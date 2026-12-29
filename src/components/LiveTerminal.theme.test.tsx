@@ -1294,7 +1294,10 @@ describe("LiveTerminal themes", () => {
     const view = render(<LiveTerminal ref={ref} session="first" ignoreSize={false} theme="dark" {...callbacks} />);
     const socket = socketMocks.instances[0];
     act(() => socket.emit("open"));
-    const timedOut = ref.current!.scrollApplication("up", "grok");
+    const timedOut = ref.current!.scrollApplication("live", "grok", "%12");
+    expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({
+      type: "applicationScroll", direction: "live", profile: "grok", paneId: "%12",
+    });
     act(() => vi.advanceTimersByTime(8_000));
     expect((await timedOut).status).toBe("rejected");
     const disconnected = ref.current!.scrollApplication("down", "grok");

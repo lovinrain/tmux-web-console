@@ -116,6 +116,7 @@ APPLICATION_SCROLL_DIRECTIONS = frozenset({"up", "down"})
 APPLICATION_SCROLL_PROFILES = frozenset({"wheel", "alt-wheel", "claude", "codex"})
 SGR_MOUSE_REPORTING = "#{&&:#{mouse_any_flag},#{mouse_sgr_flag}}"
 CLAUDE_SCROLL_SETTLE_SECONDS = 0.22
+GROK_SCROLL_SETTLE_SECONDS = 0.08
 # Recent Codex releases resample tmux's mouse option every two seconds.
 CODEX_MOUSE_WAIT_SECONDS = 2.6
 CODEX_MOUSE_IDLE_SECONDS = 3.5
@@ -150,7 +151,7 @@ class _PaneIdentity(TypedDict):
 
 def _application_scroll_signature(screen: str) -> tuple[str, ...]:
     lines = screen.splitlines()
-    # Ignore Claude's header and composer/status area. Narrow/short panes have
+    # Ignore the header and composer/status area. Narrow/short panes have
     # less chrome, so retain their body instead of discarding all visible rows.
     end = len(lines) - 8 if len(lines) > 10 else max(2, len(lines) - 1)
     return tuple(lines[1:end] or lines)
@@ -1237,6 +1238,47 @@ class TmuxClient:
                 if key_buffer:
                     await self._delete_buffer_exact(key_buffer)
 
+    async def _return_grok_to_live(
+        self, client_pid: int, session_id: str, pane_id: str,
+    ) -> str:
+        # Ctrl+End moves Grok's prompt cursor. Page Down works from both the
+        # prompt and the transcript, including with Vim navigation disabled.
+        # Recheck the exact foreground pane on every batch. A raw named buffer
+        # bypasses synchronized panes and keeps the user's clipboard intact.
+        target = f"#{{&&:#{{==:#{{pane_id}},{pane_id}}},#{{==:#{{pane_current_command}},grok}}}}"
+        enabled = "#{&&:#{==:#{pane_dead},0},#{==:#{pane_input_off},0}}"
+        condition = f"#{{&&:{target},#{{&&:#{{alternate_on}},#{{&&:{enabled},{COPY_MODE_OR_LIVE}}}}}}}"
+        previous = None
+        for attempt in range(10):
+            pages = min(8 * 4**attempt, 512)
+            buffer = f"muxdeck-scroll-{secrets.token_hex(12)}"
+            async with self._command_lock(self._history_dispatch_lock):
+                try:
+                    await self._run_command(
+                        [*self.command_prefix, "load-buffer", "-b", buffer, "-"],
+                        input_data=b"\x1b[6~" * pages,
+                    )
+                    await self._dispatch_client_command(
+                        client_pid, session_id,
+                        f"{CANCEL_COPY_MODE} ; paste-buffer -r -d -b {buffer}",
+                        condition, rejection_message="Grok is no longer the active full-screen application",
+                    )
+                finally:
+                    await self._delete_buffer_exact(buffer)
+            # Grok normally shows a centered down arrow until following. With
+            # that indicator turned off, stop when the transcript settles.
+            await asyncio.sleep(GROK_SCROLL_SETTLE_SECONDS)
+            screen = await self.run(["capture-pane", "-p", "-t", pane_id])
+            indicators = {line.strip() for line in screen.splitlines()}
+            body = _application_scroll_signature(screen)
+            if "▼" not in indicators and ("▲" in indicators or body == previous):
+                return pane_id
+            if body == previous:
+                # A menu can consume Page Down while the transcript stays put.
+                break
+            previous = body
+        raise TmuxError("Grok did not reach the latest output")
+
     async def navigate_application_scroll(
         self,
         client_pid: int,
@@ -1254,6 +1296,12 @@ class TmuxClient:
         ):
             raise ValueError("invalid tmux client pid")
         session_id = validate_tmux_session_id(session_id)
+        if direction == "live" and profile == "grok":
+            if not isinstance(expected_pane, str):
+                raise ValueError("Grok Live requires an expected pane")
+            return await self._return_grok_to_live(
+                client_pid, session_id, validate_tmux_pane_id(expected_pane),
+            )
         if (
             not isinstance(direction, str)
             or direction not in APPLICATION_SCROLL_DIRECTIONS
