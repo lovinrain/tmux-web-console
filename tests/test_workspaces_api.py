@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from tmux_console.app import create_app
 from tmux_console.metadata import SessionTitleStore
+from tmux_console.tmux import Session, TmuxClient
 from tmux_console.workspaces import (
     MAX_SESSION_RENAME_REVISION,
     MAX_WORKSPACE_GROUPS,
@@ -245,12 +247,17 @@ async def test_workspace_move_api_rejects_invalid_requests_without_writes(tmp_pa
 async def test_workspace_children_api_reorders_and_sorts_ended_session_titles(tmp_path):
     store = WorkspaceStore(tmp_path / "workspaces.json")
     titles = SessionTitleStore(tmp_path / "titles.json")
+    running = Session(name="running", id="$1", windows=1, attached=0, created=10)
+    replacement = Session(name="untitled", id="$2", windows=1, attached=0, created=20)
+    tmux = TmuxClient()
+    tmux.list_sessions = AsyncMock(return_value=[running, replacement])
     titles.set_title("ended", "P · Saved result")
-    titles.set_title("running", "R · Active work")
+    titles.set_title("running", "R · Active work", identity=running.identity)
+    titles.set_title("untitled", "R · Previous work", identity="$3:10:0:0")
     original = store.create_workspace(name="Children", tabs=["root", "ended", "running", "untitled"],
                                       active_session="root", parents={name: "root" for name in ["ended", "running", "untitled"]})
     route = f"/mux/api/workspaces/{original['id']}/children"
-    async with TestClient(TestServer(create_app(workspaces=store, titles=titles, base_path="/mux"))) as client:
+    async with TestClient(TestServer(create_app(tmux=tmux, workspaces=store, titles=titles, base_path="/mux"))) as client:
         response = await client.put(route, json={"parent": "root", "order": ["untitled", "running", "ended"],
                                                 "sessionRevision": 0, "expectedUpdatedAt": original["updatedAt"]})
         assert response.status == 200

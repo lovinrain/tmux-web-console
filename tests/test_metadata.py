@@ -30,6 +30,30 @@ def test_session_titles_persist_and_can_be_cleared(tmp_path):
     }
 
 
+def test_legacy_titles_bind_once_to_the_startup_identities(tmp_path):
+    path = tmp_path / "titles.json"
+    path.write_text(json.dumps({
+        "version": 4,
+        "titles": {"running": "Current work", "ended": "Earlier work"},
+        "tags": {"running": ["work"]},
+    }), encoding="utf-8")
+    store = SessionTitleStore(path)
+    assert store.has_legacy_titles()
+    store.bind_legacy_titles({"running": "$1:20:10:100"})
+
+    reloaded = SessionTitleStore(path)
+    assert not reloaded.has_legacy_titles()
+    reloaded.bind_legacy_titles({"running": "$1:21:10:100", "ended": "$2:22:10:100"})
+    assert reloaded.get_title("running", identity="$1:20:10:100") == "Current work"
+    assert reloaded.get_title("running", identity="$1:21:10:100") is None
+    assert reloaded.get_title("ended", identity="$2:22:10:100") is None
+    assert reloaded.get_title("ended") == "Earlier work"
+    assert reloaded.get_tags("running") == ["work"]
+    assert json.loads(path.read_text(encoding="utf-8"))["titles"] == {
+        "running": "Current work", "ended": "Earlier work",
+    }
+
+
 def test_session_stars_persist_and_old_title_files_remain_compatible(tmp_path):
     path = tmp_path / "titles.json"
     path.write_text(

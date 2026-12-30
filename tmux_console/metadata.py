@@ -6,6 +6,8 @@ import logging
 import os
 import tempfile
 import threading
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 LOGGER = logging.getLogger("muxdeck.metadata")
@@ -60,6 +62,13 @@ def normalize_tags(value: object) -> list[str]:
     return [tag for tag in SESSION_TAGS if tag in selected]
 
 
+@dataclass(frozen=True)
+class _SessionTitle:
+    value: str
+    identity: str | None = None
+    legacy: bool = False
+
+
 class SessionTitleStore:
     def __init__(self, path: Path | None = None):
         self.path = path or default_titles_path()
@@ -69,7 +78,7 @@ class SessionTitleStore:
 
     def _load(
         self,
-    ) -> tuple[dict[str, str], set[str], set[str], dict[str, set[str]]]:
+    ) -> tuple[dict[str, _SessionTitle], set[str], set[str], dict[str, set[str]]]:
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -96,7 +105,11 @@ class SessionTitleStore:
         if not isinstance(records, dict):
             validation_errors.append("titles must be an object")
             records = {}
-        titles: dict[str, str] = {}
+        identities = payload.get("titleIdentities", {})
+        if not isinstance(identities, dict):
+            validation_errors.append("titleIdentities must be an object")
+            identities = {}
+        titles: dict[str, _SessionTitle] = {}
         for name, title in records.items():
             if not isinstance(name, str) or not name or not isinstance(title, str):
                 validation_errors.append(
@@ -109,7 +122,11 @@ class SessionTitleStore:
                 validation_errors.append("titles contain an invalid title")
                 continue
             if normalized is not None:
-                titles[name] = normalized
+                identity = identities.get(name)
+                if identity is not None and (not isinstance(identity, str) or not identity):
+                    validation_errors.append("title identities must be null or non-empty strings")
+                    identity = None
+                titles[name] = _SessionTitle(normalized, identity, legacy=name not in identities)
             else:
                 validation_errors.append("titles cannot contain blank titles")
         starred_records = payload.get("starred", [])
@@ -174,9 +191,28 @@ class SessionTitleStore:
         if self._load_error is not None:
             raise SessionMetadataUnavailable(SESSION_METADATA_UNAVAILABLE_MESSAGE)
 
-    def get_title(self, session_name: str) -> str | None:
+    def has_legacy_titles(self) -> bool:
         with self._lock:
-            return self._titles.get(session_name)
+            return any(title.legacy for title in self._titles.values())
+
+    def bind_legacy_titles(self, live_identities: Mapping[str, str]) -> None:
+        """Associate name-only titles once. Missing names keep a historical title."""
+        with self._lock:
+            titles = {
+                name: _SessionTitle(title.value, live_identities.get(name)) if title.legacy else title
+                for name, title in self._titles.items()
+            }
+            if titles != self._titles:
+                self._persist(titles, self._starred, self._ignored, self._tags)
+                self._titles = titles
+
+    def get_title(self, session_name: str, *, identity: str | None = None) -> str | None:
+        """Look up a live title by identity, or a saved title for a missing tab by name."""
+        with self._lock:
+            title = self._titles.get(session_name)
+            if title is None or (identity is not None and title.identity != identity):
+                return None
+            return title.value
 
     def is_starred(self, session_name: str) -> bool:
         with self._lock:
@@ -191,14 +227,16 @@ class SessionTitleStore:
             tags = self._tags.get(session_name, set())
             return [tag for tag in SESSION_TAGS if tag in tags]
 
-    def set_title(self, session_name: str, value: str) -> str | None:
+    def set_title(
+        self, session_name: str, value: str, *, identity: str | None = None,
+    ) -> str | None:
         title = normalize_title(value)
         with self._lock:
             titles = self._titles.copy()
             if title is None:
                 titles.pop(session_name, None)
             else:
-                titles[session_name] = title
+                titles[session_name] = _SessionTitle(title, identity, legacy=identity is None)
             self._persist(titles, self._starred, self._ignored, self._tags)
             self._titles = titles
         return title
@@ -249,7 +287,8 @@ class SessionTitleStore:
         return normalized_list
 
     def set_details(
-        self, session_name: str, title_value: str, tag_values: list[str]
+        self, session_name: str, title_value: str, tag_values: list[str], *,
+        identity: str | None = None,
     ) -> tuple[str | None, list[str]]:
         title = normalize_title(title_value)
         tag_list = normalize_tags(tag_values)
@@ -260,7 +299,7 @@ class SessionTitleStore:
             if title is None:
                 titles.pop(session_name, None)
             else:
-                titles[session_name] = title
+                titles[session_name] = _SessionTitle(title, identity, legacy=identity is None)
             if normalized_tags:
                 tags[session_name] = normalized_tags
             else:
@@ -270,7 +309,9 @@ class SessionTitleStore:
             self._tags = tags
         return title, tag_list
 
-    def rename_session(self, current_name: str, new_name: str) -> None:
+    def rename_session(
+        self, current_name: str, new_name: str, *, identity: str | None = None,
+    ) -> None:
         if current_name == new_name:
             raise ValueError("new session name must differ from current session name")
 
@@ -278,7 +319,7 @@ class SessionTitleStore:
             titles = self._titles.copy()
             title = titles.pop(current_name, None)
             titles.pop(new_name, None)
-            if title is not None:
+            if title is not None and (identity is None or title.identity == identity):
                 titles[new_name] = title
 
             starred = self._starred.copy()
@@ -309,13 +350,17 @@ class SessionTitleStore:
 
     def _persist(
         self,
-        titles: dict[str, str],
+        titles: dict[str, _SessionTitle],
         starred: set[str],
         ignored: set[str],
         tags: dict[str, set[str]],
     ) -> None:
         self._ensure_available()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Keep the name-to-text map readable by rollback releases.
+        identities = {
+            name: title.identity for name, title in titles.items() if not title.legacy
+        }
         temporary: Path | None = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -330,7 +375,8 @@ class SessionTitleStore:
                 json.dump(
                     {
                         "version": SESSION_METADATA_SCHEMA_VERSION,
-                        "titles": titles,
+                        "titles": {name: title.value for name, title in titles.items()},
+                        **({"titleIdentities": identities} if identities else {}),
                         "starred": sorted(starred),
                         "ignored": sorted(ignored),
                         "tags": {

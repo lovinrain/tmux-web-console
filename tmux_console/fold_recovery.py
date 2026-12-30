@@ -202,7 +202,8 @@ def register_fold_recovery_routes(
                     history = registry.get_history(history_id)
                     agent = registry.latest_recorded_agent(history_id)
                     snapshots.append(FoldSessionSnapshot(
-                        name=name, historyId=history_id, directory=history["directory"], title=titles.get_title(name),
+                        name=name, historyId=history_id, directory=history["directory"],
+                        title=titles.get_title(name, identity=target.identity),
                         agentType=agent["agentType"] if agent else history["agent_type"],
                         agentSessionId=agent["agentSessionId"] if agent else None,
                         sessionId=target.id, sessionCreated=target.created, serverStarted=target.server_started,
@@ -215,7 +216,9 @@ def register_fold_recovery_routes(
                     workspace["id"], folds=all_folds, update_folds=True,
                     session_revision=payload["sessionRevision"], expected_updated_at=payload["expectedUpdatedAt"],
                 )
-                registry.record_history_titles({name: titles.get_title(name) for name in members})
+                registry.record_history_titles(
+                    (target, titles.get_title(target.name, identity=target.identity)) for target in targets
+                )
                 registry.sync_history_workspaces(workspaces.list_workspaces())
                 closed: list[str] = [name for name in members if name not in by_name]
                 failures: dict[str, str] = {}

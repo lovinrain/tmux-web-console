@@ -565,10 +565,12 @@ APIs instead of overwriting the file.
 
 Muxdeck accepts version 1 through 4 title files. Version 1 through 3 files have
 no tags, and versions 1 and 2 also treat their missing ignored list as empty.
-The first title, tag, star, or ignored-status mutation under this release
-atomically rewrites that file as version 4. This upgrade needs no separate
-migration command, but it
-creates a rollback boundary: a version-3 release will discard tags on its next
+Startup associates legacy name-only titles with the sessions in the initial
+tmux inventory. Titles for missing tabs remain available for saved-workspace
+sorting. Fresh sessions that reuse those names start untitled. The file stays
+at version 4 and records live title ownership in an optional field. Older
+version-4 releases can read the title text and may discard the ownership field
+on their next metadata write. A version-3 release will discard tags on its next
 metadata write, while a version-1-or-2 release can additionally discard ignored
 status. Use a rollback release that preserves the live title metadata.
 An unreadable, malformed, or unsupported future title file disables metadata
@@ -622,11 +624,12 @@ Migration procedure:
    `MUXDECK_AUTH_FILE`, and `MUXDECK_UPLOADS_DIR`.
 6. Start Muxdeck and inspect logs for read/JSON/permission warnings.
 
-Title, tag, star, ignored, memorandum, saved-workspace tab and pane assignment,
+Tag, star, ignored, memorandum, saved-workspace tab and pane assignment,
 session-link, and session-note entries are keyed by tmux session name, so old
 entries may remain dormant until a session with the same name exists. A new
 session that reuses that name inherits the stored metadata, workspace position,
-pane assignment, link shelf, or note. The
+pane assignment, link shelf, or note. A live title belongs to a single native
+session identity, and its ended session keeps the title in history. The
 snippet tree, saved-workspace collection, shortcut keymap, login account, and
 remembered-device list are global to the Muxdeck instance rather than per
 browser. Do not run two Muxdeck processes

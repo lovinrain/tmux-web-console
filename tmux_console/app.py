@@ -510,7 +510,7 @@ class SessionSnapshotBuilder:
                 "agentState": state.name,
                 "agentStateReason": state.reason,
                 "agentStateChangedAt": changed_at,
-                "customTitle": self._titles.get_title(item.name),
+                "customTitle": self._titles.get_title(item.name, identity=item.identity),
                 "starred": self._titles.is_starred(item.name),
                 "ignored": self._titles.is_ignored(item.name),
                 "workspacePinned": item.name in workspace_pins,
@@ -546,7 +546,9 @@ class SessionSnapshotBuilder:
             except WorkspaceStoreUnavailable:
                 pass
         if registry is not None:
-            registry.record_history_titles({item.name: self._titles.get_title(item.name) for item in items})
+            registry.record_history_titles(
+                (item, self._titles.get_title(item.name, identity=item.identity)) for item in items
+            )
         next_state_history: dict[str, tuple[str, str, int]] = {}
         payload: list[dict[str, Any]] = []
         work_link_snapshot = None
@@ -1458,7 +1460,9 @@ def create_app(
         if observed_sessions is not None:
             registry.reconcile(observed_sessions, references, recovered_references=recovered)
         history_id = registry.observe_history(target, references.get(target.name), recovered_references=recovered)
-        registry.record_history_titles({target.name: app[TITLES_KEY].get_title(target.name)})
+        registry.record_history_titles([
+            (target, app[TITLES_KEY].get_title(target.name, identity=target.identity))
+        ])
         registry.sync_history_workspaces(app[WORKSPACES_KEY].list_workspaces())
         recovery_state_changed = registry.set_recovery_for_identity(
             target.name, target.id, target.created, target.server_started, target.server_pid, preserve_recovery,
@@ -1637,6 +1641,21 @@ def create_app(
     app.on_cleanup.append(close_work_links)
     app.on_response_prepare.append(add_browser_security_headers)
     app.on_response_prepare.append(stop_slow_request_timer)
+
+    async def bind_existing_title_identities(application: web.Application) -> None:
+        titles = application[TITLES_KEY]
+        if not titles.has_legacy_titles():
+            return
+        # Fence legacy names against the startup inventory before creating any
+        # sessions through the API. Missing names stay historical after restart.
+        try:
+            async with asyncio.timeout(SESSION_INVENTORY_TIMEOUT_SECONDS):
+                sessions = await application[TMUX_KEY].list_sessions()
+            titles.bind_legacy_titles({session.name: session.identity for session in sessions})
+        except (TimeoutError, TmuxError, OSError):
+            LOGGER.exception("Unable to associate legacy titles with the startup session inventory")
+
+    app.on_startup.append(bind_existing_title_identities)
 
     async def utility_lifecycle(application: web.Application) -> AsyncIterator[None]:
         async def monitor() -> None:
@@ -2743,7 +2762,9 @@ def create_app(
                 async with session_verification():
                     references = await app[AGENT_REFERENCES_KEY].detect_sessions([target])
                 history_id = app[SESSION_REGISTRY_KEY].observe_history(target, references.get(target.name))
-                app[SESSION_REGISTRY_KEY].record_history_titles({target.name: app[TITLES_KEY].get_title(target.name)})
+                app[SESSION_REGISTRY_KEY].record_history_titles([
+                    (target, app[TITLES_KEY].get_title(target.name, identity=target.identity))
+                ])
                 app[SESSION_REGISTRY_KEY].sync_history_workspaces(app[WORKSPACES_KEY].list_workspaces())
                 app[SESSION_REGISTRY_KEY].mark_history(history_id)
             return web.Response(status=204)
@@ -4162,7 +4183,9 @@ def create_app(
                 )
                 warnings.append("tmux returned a different session name than requested")
             try:
-                app[TITLES_KEY].rename_session(current_name, renamed_session)
+                app[TITLES_KEY].rename_session(
+                    current_name, renamed_session, identity=source_session.identity,
+                )
             except Exception:
                 # The tmux rename is already committed, so storage errors cannot undo it.
                 LOGGER.exception(
@@ -4344,6 +4367,14 @@ def create_app(
                 await response.write_eof()
         return response
 
+    def save_title_to_history(target: Session, title: str | None) -> None:
+        registry = app[SESSION_REGISTRY_KEY]
+        try:
+            registry.observe_history(target)
+            registry.record_history_titles([(target, title)])
+        except SessionRegistryUnavailable:
+            LOGGER.exception("Unable to record the title in session history for %s", target.name)
+
     async def update_session_title(request: web.Request) -> web.Response:
         try:
             payload = await request.json()
@@ -4366,8 +4397,9 @@ def create_app(
 
         try:
             async with app[SESSION_RENAME_LOCK_KEY]:
-                await app[TMUX_KEY].get_session(session_name)
-                saved_title = app[TITLES_KEY].set_title(session_name, title)
+                target = await app[TMUX_KEY].get_session(session_name)
+                saved_title = app[TITLES_KEY].set_title(session_name, title, identity=target.identity)
+                save_title_to_history(target, saved_title)
         except TmuxError as error:
             return json_error(str(error), 404)
         except ValueError as error:
@@ -4708,10 +4740,11 @@ def create_app(
 
         try:
             async with app[SESSION_RENAME_LOCK_KEY]:
-                await app[TMUX_KEY].get_session(session_name)
+                target = await app[TMUX_KEY].get_session(session_name)
                 saved_title, saved_tags = app[TITLES_KEY].set_details(
-                    session_name, title, tags
+                    session_name, title, tags, identity=target.identity,
                 )
+                save_title_to_history(target, saved_title)
         except TmuxSessionNotFoundError as error:
             return json_error(str(error), 404)
         except TmuxError as error:
@@ -5204,11 +5237,21 @@ def create_app(
             ):
                 if field in payload:
                     kwargs[argument] = payload[field]
+            live_identities: dict[str, str] = {}
+            if "sortBy" in payload:
+                # Missing tabs can still sort by their saved titles. A live
+                # replacement with the same name must use its own title.
+                with contextlib.suppress(TmuxError):
+                    sessions = await app[TMUX_KEY].list_sessions()
+                    live_identities = {session.name: session.identity for session in sessions}
             result = app[WORKSPACES_KEY].order_workspace_children(
                 request.match_info["workspace_id"], parent=payload["parent"],
                 session_revision=payload["sessionRevision"],
                 separators=payload.get("separators", False),
-                title_lookup=app[TITLES_KEY].get_title, **kwargs,
+                title_lookup=lambda name: app[TITLES_KEY].get_title(
+                    name, identity=live_identities.get(name),
+                ),
+                **kwargs,
             )
         except (
             WorkspaceStoreUnavailable, WorkspaceNotFoundError,

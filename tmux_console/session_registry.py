@@ -6,7 +6,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -937,13 +937,17 @@ class SessionRegistry:
             except sqlite3.Error as error:
                 raise self._database_error(error) from error
 
-    def record_history_titles(self, titles: Mapping[str, str | None]) -> None:
+    def record_history_titles(self, titles: Iterable[tuple[Session, str | None]]) -> None:
         with self._lock:
             try:
                 connection = self._require_connection()
                 with connection:
-                    for name, title in titles.items():
-                        connection.execute("UPDATE session_history SET title = ? WHERE name = ? AND state = 'live' AND title IS NOT ?", (title, name, title))
+                    for session, title in titles:
+                        connection.execute(
+                            "UPDATE session_history SET title = ? WHERE tmux_id = ? AND created = ? "
+                            "AND server_started = ? AND server_pid = ? AND title IS NOT ?",
+                            (title, *_identity(session), title),
+                        )
             except sqlite3.Error as error:
                 raise self._database_error(error) from error
 

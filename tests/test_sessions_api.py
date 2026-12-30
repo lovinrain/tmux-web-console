@@ -2067,9 +2067,9 @@ async def test_overlapping_session_renames_keep_each_sessions_persistent_state(t
     titles_path = tmp_path / "titles.json"
     messages_path = tmp_path / "messages.json"
     titles = SessionTitleStore(titles_path)
-    titles.set_title("A", "Alias A")
+    titles.set_title("A", "Alias A", identity=session_a.identity)
     titles.set_starred("A", True)
-    titles.set_title("C", "Alias C")
+    titles.set_title("C", "Alias C", identity=session_c.identity)
     titles.set_ignored("C", True)
     message_ids = iter(("message-a", "message-c"))
     messages = SessionMessageStore(
@@ -2903,7 +2903,7 @@ async def test_inventory_versions_order_http_and_stream_content_changes(tmp_path
         initial = event_payload(await read_sse_record(response))
         repeated = await (await client.get("/api/sessions")).json()
         assert repeated["inventoryVersion"] == initial["inventoryVersion"]
-        titles.set_title(session.name, "New title")
+        titles.set_title(session.name, "New title", identity=session.identity)
         changed = await (await client.get("/api/sessions")).json()
         assert changed["inventoryVersion"] == {
             "epoch": initial["inventoryVersion"]["epoch"],
@@ -2916,6 +2916,37 @@ async def test_inventory_versions_order_http_and_stream_content_changes(tmp_path
         response.close()
     finally:
         await client.close()
+
+
+@pytest.mark.asyncio
+async def test_replacement_session_starts_untitled_and_preserves_previous_history(tmp_path):
+    child = make_session("parent_1")
+    replacement = replace(child, server_pid=child.server_pid + 1)
+    tmux = FakeTmux([[child]])
+    registry = SessionRegistry(tmp_path / "sessions.sqlite3")
+    app = create_app(tmux=tmux, session_registry=registry, base_path="")
+    async with TestClient(TestServer(app)) as client:
+        response = await client.put(
+            "/api/session-title", json={"session": child.name, "title": "Original child"},
+        )
+        assert response.status == 200
+        route = f"/api/sessions/{child.name}/snapshot"
+        original = (await (await client.get(route)).json())["session"]
+        assert original["customTitle"] == "Original child"
+
+        # An external replacement can happen between two inventory samples and
+        # reuse even the native ID when the tmux server changes.
+        tmux._last_snapshot = [replacement]
+        direct = (await (await client.get(route)).json())["session"]
+        inventory = (await (await client.get("/api/sessions")).json())["sessions"]
+        assert direct["identity"] == inventory[0]["identity"] == replacement.identity
+        assert direct["customTitle"] is inventory[0]["customTitle"] is None
+
+        previous = registry.history_for_identity(
+            child.id, child.created, child.server_started, child.server_pid,
+        )
+        assert previous is not None
+        assert previous["title"] == "Original child"
 
 
 @pytest.mark.asyncio
@@ -3547,7 +3578,7 @@ async def test_session_details_api_updates_title_and_tags_in_one_persist(tmp_pat
             "tags": ["work", "urgent"],
         }
         reloaded = SessionTitleStore(metadata_path)
-        assert reloaded.get_title(session.name) == "Release review"
+        assert reloaded.get_title(session.name, identity=session.identity) == "Release review"
         assert reloaded.get_tags(session.name) == ["work", "urgent"]
     finally:
         await client.close()

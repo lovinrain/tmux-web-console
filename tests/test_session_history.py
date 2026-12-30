@@ -29,7 +29,7 @@ def test_history_survives_name_reuse_rename_and_registry_forget(tmp_path):
     registry = SessionRegistry(tmp_path / "sessions.sqlite3", clock=lambda: clock[0])
     original = session()
     registry.reconcile([original], {original.name: AgentReference("codex", "original-agent-id")})
-    registry.record_history_titles({original.name: "Named display title"})
+    registry.record_history_titles([(original, "Named display title")])
     registry.sync_history_workspaces([workspace()])
     history = registry.list_history()["entries"][0]
     registry.mark_history(history["id"], ended=True)
