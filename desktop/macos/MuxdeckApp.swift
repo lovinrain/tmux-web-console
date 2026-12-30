@@ -54,7 +54,8 @@ struct MuxdeckServer {
     }
 
     private func workspacePage(_ page: URL) -> (parts: URLComponents, sessionPath: String?)? {
-        guard contains(page), let parts = URLComponents(url: page.standardized, resolvingAgainstBaseURL: false)
+        // contains checks the standardized path. Keep the original escapes in the session name.
+        guard contains(page), let parts = URLComponents(url: page, resolvingAgainstBaseURL: true)
         else { return nil }
         let path = parts.percentEncodedPath
         guard let route = path.range(of: #"/(session/[^/]+(/recents)?|panes/[^/]+)/?$"#,

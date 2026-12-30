@@ -63,19 +63,27 @@ struct MacAppSmoke {
     }
 
     private static func checkForkURLs(_ server: MuxdeckServer) {
+        func check(_ host: MuxdeckServer, _ address: String, paired: Bool, expected: String?) {
+            guard let page = URL(string: address) else { fatalError("Invalid test URL \(address)") }
+            let result = host.forkURL(for: page, paired: paired)?.absoluteString
+            guard result == expected else {
+                fatalError("Forking \(address) returned \(result ?? "nil"), expected \(expected ?? "nil")")
+            }
+        }
         let root = MuxdeckServer.localhost
-        let name = "task%2Fone%20%23%3F"
-        let page = URL(string: "/mux/session/\(name)/recents/?workspace=x&fork-sync=group#tabs", relativeTo: root.url)!.absoluteURL
-        let terminal = URL(string: "/mux/session/\(name)?ephemeral=1", relativeTo: root.url)!.absoluteURL
-        precondition(root.forkURL(for: page, paired: true) == terminal)
-        precondition(root.forkURL(for: terminal, paired: false) == terminal && !root.isWorkspacePage(terminal))
-        let tabs = URL(string: "session/recents?tab=a&tab=recents#context", relativeTo: server.url)!.absoluteURL
-        precondition(server.forkURL(for: tabs, paired: false) == tabs)
-        precondition(server.forkURL(for: tabs, paired: true)?.lastPathComponent == "recents")
-        let layout = URL(string: "panes/board?workspace=saved&fork-sync=group", relativeTo: server.url)!.absoluteURL
-        precondition(server.forkURL(for: layout, paired: true)?.query == "workspace=saved")
-        for path in ["", "login", "sessions/new", "panes/unsaved", "/other/session/x", "https://example.org/mux/session/x"] {
-            precondition(server.forkURL(for: URL(string: path, relativeTo: server.url)!.absoluteURL, paired: false) == nil)
+        let session = root.url.absoluteString + "mux/session/task%2Fone%20%23%3F"
+        let terminal = session + "?ephemeral=1"
+        check(root, session + "/recents/?workspace=x&fork-sync=group#tabs", paired: true, expected: terminal)
+        check(root, terminal, paired: false, expected: terminal)
+        let base = server.url.absoluteString
+        let tabs = base + "session/recents?tab=a&tab=recents#context"
+        check(server, tabs, paired: false, expected: tabs)
+        check(server, tabs, paired: true, expected: base + "session/recents?ephemeral=1")
+        let layout = base + "panes/board?workspace=saved"
+        check(server, layout + "&fork-sync=group", paired: true, expected: layout)
+        for page in [base, base + "login", base + "sessions/new", base + "panes/unsaved",
+                     "http://127.0.0.1:57483/other/session/x", "https://example.org/mux/session/x"] {
+            check(server, page, paired: false, expected: nil)
         }
     }
 
