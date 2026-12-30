@@ -7,6 +7,7 @@ struct MacAppSmoke {
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let server = MuxdeckServer("http://127.0.0.1:57483/mux/")!
+        checkForkURLs(server)
         let profile = "io.github.lovinrain.Muxdeck.MacAppSmoke.\(UUID().uuidString)"
         let preferences = UserDefaults(suiteName: profile)!
         preferences.set("tiles", forKey: "navigatorLayout")
@@ -59,6 +60,23 @@ struct MacAppSmoke {
             app.terminate(nil)
         }
         app.run()
+    }
+
+    private static func checkForkURLs(_ server: MuxdeckServer) {
+        let root = MuxdeckServer.localhost
+        let name = "task%2Fone%20%23%3F"
+        let page = URL(string: "/mux/session/\(name)/recents/?workspace=x&fork-sync=group#tabs", relativeTo: root.url)!.absoluteURL
+        let terminal = URL(string: "/mux/session/\(name)?ephemeral=1", relativeTo: root.url)!.absoluteURL
+        precondition(root.forkURL(for: page, paired: true) == terminal)
+        precondition(root.forkURL(for: terminal, paired: false) == terminal && !root.isWorkspacePage(terminal))
+        let tabs = URL(string: "session/recents?tab=a&tab=recents#context", relativeTo: server.url)!.absoluteURL
+        precondition(server.forkURL(for: tabs, paired: false) == tabs)
+        precondition(server.forkURL(for: tabs, paired: true)?.lastPathComponent == "recents")
+        let layout = URL(string: "panes/board?workspace=saved&fork-sync=group", relativeTo: server.url)!.absoluteURL
+        precondition(server.forkURL(for: layout, paired: true)?.query == "workspace=saved")
+        for path in ["", "login", "sessions/new", "panes/unsaved", "/other/session/x", "https://example.org/mux/session/x"] {
+            precondition(server.forkURL(for: URL(string: path, relativeTo: server.url)!.absoluteURL, paired: false) == nil)
+        }
     }
 
     @MainActor private static func checkWindowMerging(app: NSApplication, delegate: AppDelegate,
@@ -221,10 +239,24 @@ struct MacAppSmoke {
         print("The Navigator pin follows the active split and clears when the Navigator becomes a combined window.")
     }
 
+    @MainActor private static func forkWindow(from source: NSWindow, using item: NSMenuItem) async -> WKWebView {
+        source.makeKeyAndOrderFront(nil)
+        await waitFor("the window to fork to become key") { NSApp.keyWindow === source }
+        item.menu?.update()
+        let existing = Set(NSApp.windows)
+        precondition(item.isEnabled && NSApp.sendAction(item.action!, to: item.target, from: item))
+        await waitFor("a new independent Mac window") {
+            guard let window = NSApp.keyWindow else { return false }
+            return !existing.contains(window) && window.contentView is WKWebView
+        }
+        return NSApp.keyWindow!.contentView as! WKWebView
+    }
+
     @MainActor private static func checkControlWindow(app: NSApplication, delegate: AppDelegate,
                                                      preferences: UserDefaults, server: MuxdeckServer) async {
         app.windowsMenu?.update()
         guard let menu = app.windowsMenu, let option = menu.item(withTitle: "Use Control Window"),
+              let fork = menu.item(withTitle: "Fork Window"),
               let split = menu.item(withTitle: "Split Workspace Across Windows") else {
             fatalError("Missing workspace split or Control Window option")
         }
@@ -235,6 +267,7 @@ struct MacAppSmoke {
             earlier.windowTheme != nil && !earlier.webView.isLoading
         }
         precondition(earlier.windowTheme?.nativeControls != true)
+        precondition(!delegate.validateMenuItem(fork), "The dashboard has no session to fork")
 
         // Open the exact same URL in the same persistent WebKit profile.
         let session = delegate.openWindow(server: live, url: live.url)
@@ -298,6 +331,20 @@ struct MacAppSmoke {
         precondition(menu.item(withTitle: "Show Control Window")?.isEnabled == true)
         precondition(menu.item(withTitle: "Keep Control Window on Top")?.isEnabled == true)
 
+        let originalPair = session.presentation.pair
+        session.selectWindowTheme("paper")
+        await waitFor("the session window's own palette") { session.windowTheme?.selected == "paper" }
+        let held = await forkWindow(from: session.window, using: fork)
+        let heldSession = """
+            location.pathname === '/mux/session/native' && location.search === '?ephemeral=1' &&
+            window.opener === null && window.muxdeckDesktopWindow === null &&
+            document.documentElement.dataset.palette === 'paper' &&
+            !!document.querySelector('[data-ephemeral="true"] .connection-badge.live')
+            """
+        await waitForPage(held, "the unpaired live session with the source palette", heldSession)
+        companion.makeKeyAndOrderFront(nil)
+        await waitFor("the Control Window to regain focus") { app.keyWindow === companion }
+
         // Two independent WKWebViews must agree on the selection before the
         // new editor appears. Changing that draft must reach only its owner.
         _ = try? await view.evaluateJavaScript("""
@@ -317,6 +364,21 @@ struct MacAppSmoke {
             !document.querySelector('.console-header') &&
             document.querySelector('.staged-composer textarea')?.value === 'Only in the second session'
             """)
+        await waitForPage(held, "the fork to stay on the first session", heldSession)
+        let copy = await forkWindow(from: held.window!, using: fork)
+        held.window?.close()
+        await waitForPage(copy, "the independent copy of a temporary window", heldSession)
+        copy.window?.close()
+        let fromControls = await forkWindow(from: companion, using: fork)
+        await waitForPage(fromControls, "the new session selected from the Control Window", """
+            location.pathname === '/mux/session/second' && location.search === '?ephemeral=1' &&
+            window.muxdeckDesktopWindow === null && !!document.querySelector('.connection-badge.live')
+            """)
+        fromControls.window?.close()
+        precondition(session.presentation.pair == originalPair && session.usingControls)
+        companion.makeKeyAndOrderFront(nil)
+        await waitFor("the original pair after closing forks") { app.keyWindow === companion }
+        print("Fork Window preserves the display, follows no later selections and copies temporary windows.")
         _ = try? await view.evaluateJavaScript("""
             document.querySelector('[data-workspace-session-name="native"] [role="tab"]').click()
             """)

@@ -53,17 +53,45 @@ struct MuxdeckServer {
         return prefix.isEmpty || path == "/" + prefix || path.hasPrefix("/" + prefix + "/")
     }
 
-    func isWorkspacePage(_ page: URL) -> Bool {
-        guard contains(page), let parts = URLComponents(url: page.standardized, resolvingAgainstBaseURL: false),
-              parts.queryItems?.contains(URLQueryItem(name: "ephemeral", value: "1")) != true else { return false }
-        let baseDepth = url.path.split(separator: "/").count
-        let route = parts.percentEncodedPath.split(separator: "/").dropFirst(baseDepth)
-        if baseDepth > 0 {
-            return route.count >= 2 && (route.first == "session" || route.first == "panes")
-        }
+    private func workspacePage(_ page: URL) -> (parts: URLComponents, sessionPath: String?)? {
+        guard contains(page), let parts = URLComponents(url: page.standardized, resolvingAgainstBaseURL: false)
+        else { return nil }
+        let path = parts.percentEncodedPath
+        guard let route = path.range(of: #"/(session/[^/]+(/recents)?|panes/[^/]+)/?$"#,
+                                     options: .regularExpression) else { return nil }
         // A root address can redirect to the installation's base path.
-        return parts.percentEncodedPath.range(of: #"/(session/[^/]+(/recents)?|panes/[^/]+)/?$"#,
-                                               options: .regularExpression) != nil
+        let baseDepth = url.path.split(separator: "/").count
+        guard baseDepth == 0 || path[..<route.lowerBound].split(separator: "/").count == baseDepth else { return nil }
+        let segments = path[route].split(separator: "/")
+        let sessionPath = segments[0] == "session" ? String(path[..<segments[1].endIndex]) : nil
+        return (parts, sessionPath)
+    }
+
+    func isWorkspacePage(_ page: URL) -> Bool {
+        guard let route = workspacePage(page) else { return false }
+        return route.parts.queryItems?.contains(URLQueryItem(name: "ephemeral", value: "1")) != true
+    }
+
+    func forkURL(for page: URL, paired: Bool) -> URL? {
+        guard let route = workspacePage(page) else { return nil }
+        var parts = route.parts
+        let items = parts.queryItems ?? []
+        let ephemeral = URLQueryItem(name: "ephemeral", value: "1")
+        if let path = route.sessionPath, paired || items.contains(ephemeral) {
+            // A terminal-only window must never resume a workspace or join a sync group.
+            parts.percentEncodedPath = path
+            parts.queryItems = [ephemeral]
+            parts.fragment = nil
+            return parts.url
+        }
+        // Only saved pane layouts can be restored by opening their URL.
+        if route.sessionPath == nil && !items.contains(where: { $0.name == "workspace" && $0.value?.isEmpty == false }) {
+            return nil
+        }
+        guard items.contains(where: { $0.name == "fork-sync" }) else { return page }
+        let independent = items.filter { $0.name != "fork-sync" }
+        parts.queryItems = independent.isEmpty ? nil : independent
+        return parts.url
     }
 
     private var defaultPort: Int { url.scheme == "https" ? 443 : 80 }
@@ -114,6 +142,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let pair = currentBrowser?.presentation.pair else { return nil }
         return browsers.first { $0.presentation.isNavigator && $0.presentation.pair == pair }
     }
+    private var currentFork: (source: BrowserWindow, url: URL)? {
+        guard let current = currentBrowser, current.window.attachedSheet == nil else { return nil }
+        let source: BrowserWindow
+        if case .navigator(let pair) = current.presentation {
+            // Capture what is on the display, even while the Navigator is switching tabs.
+            guard let sessions = browsers.first(where: {
+                $0.presentation.pair == pair && !$0.presentation.isNavigator
+            }) else { return nil }
+            source = sessions
+        } else {
+            source = current
+        }
+        guard !source.webView.isLoading, let page = source.webView.url,
+              let url = source.server.forkURL(for: page, paired: source.presentation.pair != nil)
+        else { return nil }
+        return (source, url)
+    }
     private var navigatorShortcut: NavigatorShortcut {
         guard let stored = preferences.dictionary(forKey: Self.navigatorShortcutKey),
               let key = stored["key"] as? String, let modifiers = stored["modifiers"] as? UInt,
@@ -150,12 +195,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         url: URL?,
         presentation: WorkspaceWindow = .combined,
         controlWindow: Bool = false,
-        configuration: WKWebViewConfiguration? = nil
+        configuration: WKWebViewConfiguration? = nil,
+        copying source: BrowserWindow? = nil
     ) -> BrowserWindow {
         let browser = BrowserWindow(server: server, presentation: presentation,
                                     controlWindow: controlWindow,
                                     configuration: configuration ?? WKWebViewConfiguration(), app: self)
         browsers.append(browser)
+        if let source { browser.copyAppearance(from: source) }
         if let url { browser.loadPage(url) }
         browser.window.makeKeyAndOrderFront(nil)
         return browser
@@ -173,6 +220,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func newWindow(_ sender: Any?) {
         let server = selectedServer
         openWindow(server: server, url: server.url)
+    }
+
+    @objc private func forkWindow(_ sender: Any?) {
+        guard let fork = currentFork else { return }
+        openWindow(server: fork.source.server, url: fork.url, copying: fork.source)
     }
 
     @objc private func openPreset(_ item: NSMenuItem) {
@@ -403,6 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(forkWindow(_:)) { return currentFork != nil }
         if item.action == #selector(mergeAllWindows(_:)) {
             return currentBrowser.map { !windowsToMerge(into: $0).isEmpty } ?? false
         }
@@ -497,6 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         servers.addItem(.separator())
         command(servers, "Custom Server…", #selector(openCustomServer(_:)), "l")
         let window = menu("Window")
+        command(window, "Fork Window", #selector(forkWindow(_:)), "")
         command(window, "Split Workspace Across Windows", #selector(toggleSplit(_:)), "d", modifiers: [.command, .shift])
         command(window, "Use Control Window", #selector(toggleControlWindow(_:)), "")
         showNavigatorItem = command(window, "Show Navigator", #selector(showNavigator(_:)), "")

@@ -39,6 +39,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
     var isControlWindow: Bool { usingControls && presentation.isNavigator && !legacyFrontend }
     private var legacyFrontend: Bool { windowTheme != nil && windowTheme?.nativeControls != true }
     private(set) var windowTheme: WindowTheme?
+    private var initialTheme: String?
     private var refreshedControlPair: UUID?
     private let windowID = UUID()
     private weak var app: AppDelegate?
@@ -75,6 +76,13 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
         webView.configuration.userContentController.add(handler, name: "muxdeckWindowTheme")
         webView.configuration.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "muxdeckControl")
         setPresentation(presentation, controlWindow: controlWindow)
+    }
+
+    func copyAppearance(from source: BrowserWindow) {
+        initialTheme = source.windowTheme?.selected
+        guard let screen = source.window.screen, !source.window.styleMask.contains(.fullScreen) else { return }
+        let offset = source.window.frame.offsetBy(dx: 24, dy: -24)
+        window.setFrame(window.constrainFrameRect(offset, to: screen), display: false)
     }
 
     func loadPage(_ url: URL) {
@@ -187,6 +195,10 @@ final class BrowserWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKU
               let theme = try? JSONDecoder().decode(WindowTheme.self, from: data),
               theme.choices.contains(where: { $0.id == theme.selected }) else { return }
         windowTheme = theme
+        if let initialTheme {
+            self.initialTheme = nil
+            if initialTheme != theme.selected { selectWindowTheme(initialTheme) }
+        }
         updateTitle()
         updateMinimumSize()
         reconcileControlPages()

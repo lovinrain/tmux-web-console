@@ -74,6 +74,22 @@ other. Closing a native window leaves its tmux sessions running.
 The paired views require a server running the frontend that supports split
 workspace windows.
 
+### Keep a session open while you navigate
+
+Choose **Window → Fork Window** from the Sessions window, Navigator, or
+Control Window. A temporary **Single tab** window opens on the session
+shown in the Sessions window. Select another session in the Navigator and
+only the original pair follows. Use **Fork Window** again in the temporary
+window to open another copy.
+
+The copies show the same live tmux session. Input and output are shared,
+and closing a window leaves the session running. Each copy starts with the
+terminal window’s theme and can be moved, resized, and themed independently.
+
+Outside a split, forking a workspace copies its tabs with independent
+navigation. Saved workspaces and their pane layouts still share edits.
+Save a temporary pane layout’s workspace before forking that layout.
+
 ### Put session controls and staged input on the second display
 
 In a workspace session or pane view, choose **Window → Use Control Window**.
