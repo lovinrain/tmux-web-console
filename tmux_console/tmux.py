@@ -1456,7 +1456,12 @@ class TmuxClient:
         else:
             # Copilot reserves its left columns for a sidebar. Aim inside the
             # main body using this client's pane geometry at dispatch time.
-            column = "#{?#{>:#{pane_width},1},#{e|-:#{pane_width},1},1}"
+            # OpenCode ignores the wheel over its scrollbar and its sidebar,
+            # which are both on the right.
+            column = (
+                "#{?#{==:#{pane_current_command},opencode},#{e|/:#{e|+:#{pane_width},2},3},"
+                "#{?#{>:#{pane_width},1},#{e|-:#{pane_width},1},1}}"
+            )
             row = "#{?#{>:#{pane_height},1},#{e|/:#{pane_height},2},1}"
         set_buffer_command = (
             f'set-buffer -b {buffer_name} "\\033[<{button};{column};{row}M"'

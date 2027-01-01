@@ -277,6 +277,54 @@ def tmux_supports_client_key_dispatch() -> bool:
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
+@pytest.mark.skipif(not tmux_supports_client_key_dispatch(), reason="tmux predates send-keys -K")
+@pytest.mark.parametrize(("command", "column"), [("opencode", 30), ("other-agent", 89)])
+async def test_wheel_lands_where_the_application_scrolls(tmp_path, command, column):
+    # OpenCode has its scrollbar and sidebar on the right, and ignores the wheel there.
+    socket_name = f"muxdeck-wheel-column-{os.getpid()}-{time.time_ns()}"
+    tmux = ["tmux", "-L", socket_name, "-f", "/dev/null"]
+    log = tmp_path / "input.bin"
+    log.touch()
+    script = (
+        "import os, sys, tty; tty.setraw(0); os.write(1, b'\\x1b[?1000h\\x1b[?1006h');"
+        "log = open(sys.argv[1], 'ab', buffering=0)\nwhile data := os.read(0, 4096): log.write(data)"
+    )
+
+    def run(*args):
+        return subprocess.check_output([*tmux, *args], text=True).strip()
+
+    bridge = drain = None
+    try:
+        pane = run(
+            "new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "90", "-y", "20",
+            "bash", "-c", 'exec -a "$0" python3 -c "$@"', command, script, str(log),
+        )
+        session_id = run("display-message", "-p", "-t", pane, "#{session_id}")
+        client = TmuxClient(socket_name=socket_name)
+        bridge = await PtyBridge.attach(client.command_prefix, session_id, 90, 21)
+
+        async def read_output():
+            while await bridge.read() is not None:
+                pass
+
+        drain = asyncio.create_task(read_output())
+        async with asyncio.timeout(4):
+            while run("display-message", "-p", "-t", pane, "#{pane_current_command}:#{mouse_sgr_flag}") != f"{command}:1":
+                await asyncio.sleep(0.02)
+        assert await client.navigate_application_scroll(bridge.client_pid, session_id, "up") == pane
+        async with asyncio.timeout(2):
+            while not log.read_bytes():
+                await asyncio.sleep(0.02)
+        assert log.read_bytes() == f"\x1b[<64;{column};10M".encode()
+    finally:
+        if bridge is not None:
+            await bridge.close()
+        if drain is not None:
+            await drain
+        subprocess.run([*tmux, "kill-server"], capture_output=True, check=False)
+
+
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 @pytest.mark.skipif(
     not tmux_supports_client_key_dispatch(),
     reason="tmux predates send-keys -K; independent client panes are unavailable",
