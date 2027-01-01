@@ -1371,7 +1371,9 @@ def create_app(
         else auth_cookie_secure
     )
     app[LOGIN_SEMAPHORE_KEY] = asyncio.Semaphore(1)
-    app[AUTH_WORK_KEY] = BlockingWork("browser-auth", capacity=4, timeout=1.5)
+    # Loading a page, or every open page reconnecting after a restart, sends many
+    # requests at once. Each check is brief, so let them wait instead of failing.
+    app[AUTH_WORK_KEY] = BlockingWork("browser-auth", capacity=4, timeout=1.5, backlog=256)
     app[CONTROL_AUTH_WORK_KEY] = BlockingWork("token-auth", capacity=4, timeout=1.5)
     login_work = BlockingWork("login", capacity=1, timeout=3.0)
     io_work = BlockingWork("local-io", capacity=8, timeout=15.0)

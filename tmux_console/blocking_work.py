@@ -21,9 +21,16 @@ class BlockingWorkUnavailable(RuntimeError):
 
 
 class BlockingWork:
-    def __init__(self, name: str, *, capacity: int, timeout: float) -> None:
+    """Run blocking calls on at most ``capacity`` threads.
+
+    Up to ``backlog`` more calls wait their turn, in order. ``timeout`` covers
+    the wait as well as the call.
+    """
+
+    def __init__(self, name: str, *, capacity: int, timeout: float, backlog: int = 0) -> None:
         self._name = name
         self._capacity = capacity
+        self._backlog = backlog
         self._timeout = timeout
         self._queue: SimpleQueue[Callable[[], None] | None] = SimpleQueue()
         self._jobs: dict[Future[Any], dict[str, Any]] = {}
@@ -35,9 +42,12 @@ class BlockingWork:
             job()
 
     async def run(self, function: Callable[..., T], /, *args: Any, **kwargs: Any) -> T:
-        if self._closed or len(self._jobs) >= self._capacity:
+        # Expired calls stay queued until a worker skips them. Counting those
+        # too refuses new calls at once when every worker is stuck.
+        waiting = max(len(self._jobs), self._queue.qsize())
+        if self._closed or waiting >= self._capacity + self._backlog:
             raise BlockingWorkUnavailable(f"{self._name} workers are busy")
-        if self._workers <= len(self._jobs):
+        if self._workers < self._capacity and self._workers <= len(self._jobs):
             threading.Thread(
                 target=self._worker, name=f"muxdeck-{self._name}-{self._workers}", daemon=True,
             ).start()
@@ -77,6 +87,7 @@ class BlockingWork:
         now = time.monotonic()
         return {
             "capacity": self._capacity,
+            "backlog": self._backlog,
             "jobs": [
                 {"name": job["name"], "threadId": job["threadId"],
                  "ageSeconds": round(now - job["queuedAt"], 3)}

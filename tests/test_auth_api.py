@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import time
 from pathlib import Path
 
 import pytest
@@ -147,6 +148,26 @@ async def test_workspace_documents_revalidate_after_a_frontend_update(
             page = await client.get(route, headers=validator)
             assert await page.text() == "current frontend"
             assert page.headers["Cache-Control"] == "private, no-cache"
+
+
+@pytest.mark.asyncio
+async def test_reconnecting_pages_are_not_refused_while_logins_are_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    authenticate = AuthStore.authenticate_cookie
+
+    def slow_check(store, value, **kwargs):
+        time.sleep(0.005)
+        return authenticate(store, value, **kwargs)
+
+    async with TestClient(TestServer(authenticated_app(tmp_path))) as client:
+        login = await client.post(
+            "/mux/api/auth/login", json={"username": TEST_USERNAME, "password": TEST_PASSWORD},
+        )
+        assert login.status == 200
+        monkeypatch.setattr(AuthStore, "authenticate_cookie", slow_check)
+        pages = await asyncio.gather(*(client.get("/mux/api/auth/session") for _ in range(60)))
+        assert {page.status for page in pages} == {200}
 
 
 @pytest.mark.asyncio
