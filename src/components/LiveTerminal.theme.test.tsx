@@ -1187,6 +1187,100 @@ describe("LiveTerminal themes", () => {
     expect(onHistoryInput).toHaveBeenLastCalledWith("c", false);
   });
 
+  it("paints nothing while a full-screen agent is brought back to the same place", async () => {
+    const ref = createRef<LiveTerminalHandle>();
+    const onHistoryNavigation = vi.fn();
+    render(<LiveTerminal ref={ref} session="agent" agentKind="claude" ignoreSize={false} theme="dark" {...callbacks}
+      onHistoryNavigation={onHistoryNavigation} />);
+    const terminal = terminalMocks.instances[0];
+    const socket = socketMocks.instances[0];
+    act(() => socket.emit("open"));
+    const reply = (message: object) => act(() => socket.emitMessage(JSON.stringify(message)));
+    const output = (text: string) => act(() => socket.emitMessage(Uint8Array.from(text, (c) => c.charCodeAt(0)).buffer));
+    const sends = () => socket.send.mock.calls.map(([data]) => JSON.parse(String(data)));
+    const painted = () => terminal.write.mock.calls.map(([data]) => new TextDecoder().decode(data as Uint8Array));
+    const keep = () => {
+      socket.send.mockClear();
+      let submission!: ReturnType<LiveTerminalHandle["submitKeepingPlace"]>;
+      act(() => { submission = ref.current!.submitKeepingPlace("go on", "enter"); });
+      return { submission, id: sends()[0].id as string };
+    };
+
+    const { submission, id } = keep();
+    expect(sends()).toEqual([{ type: "submit", id, data: "go on", terminator: "enter", keepPlace: "claude" }]);
+    output("jump ");
+    reply({ type: "inputAck", id, place: "pending" });
+    await expect(submission.accepted).resolves.toBe(true);
+    output("and back");
+    expect(painted()).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent("Keeping your place");
+    reply({ type: "placeAck", id, kept: true });
+    await expect(submission.place).resolves.toBe("kept");
+    // The caller may still need the earlier screen, so it decides when to go on.
+    expect(painted()).toEqual([]);
+    act(() => submission.resume());
+    expect(painted()).toEqual(["jump and back"]);
+    expect(screen.queryByText("Keeping your place…")).not.toBeInTheDocument();
+    output("live");
+    expect(painted().at(-1)).toBe("live");
+
+    // An agent that cannot be brought back, and a server that does not know how.
+    for (const replies of [[{ place: "pending" }, { type: "placeAck", kept: false }], [{ place: "lost" }], [{}]]) {
+      const next = keep();
+      replies.forEach((message) => reply({ type: "inputAck", id: next.id, ...message }));
+      await expect(next.submission.place).resolves.toBe("lost");
+      act(() => next.submission.resume());
+    }
+
+    // A lost connection ends the wait, and a second one does not start painting early.
+    const first = keep();
+    const second = keep();
+    output("held");
+    act(() => first.submission.resume());
+    expect(painted().at(-1)).toBe("live");
+    act(() => socket.emit("close"));
+    await expect(second.submission.accepted).resolves.toBe(false);
+    await expect(second.submission.place).resolves.toBe("disconnected");
+    act(() => second.submission.resume());
+    expect(painted().at(-1)).toBe("held");
+  });
+
+  it("holds a place in tmux history until the user scrolls or sends again", async () => {
+    const ref = createRef<LiveTerminalHandle>();
+    const onHistoryInput = vi.fn((_text: string, _continuing: boolean) => true);
+    const onHistoryNavigation = vi.fn();
+    render(<LiveTerminal ref={ref} session="agent" agentKind="agy" ignoreSize={false} theme="dark" {...callbacks}
+      onHistoryNavigation={onHistoryNavigation} onHistoryInput={onHistoryInput} />);
+    const terminal = terminalMocks.instances[0];
+    const socket = socketMocks.instances[0];
+    act(() => socket.emit("open"));
+    const reply = (message: object) => act(() => socket.emitMessage(JSON.stringify(message)));
+    const sent = () => socket.send.mock.calls.map(([data]) => JSON.parse(String(data)));
+    reply({ type: "ready", paneId: "%1", inHistory: false });
+    socket.send.mockClear();
+    let submission!: ReturnType<LiveTerminalHandle["submitKeepingPlace"]>;
+    act(() => { submission = ref.current!.submitKeepingPlace("go on", "enter"); });
+    reply({ type: "inputAck", id: sent()[0].id, place: "kept" });
+    await expect(submission.place).resolves.toBe("kept");
+    act(() => submission.resume());
+    // Live has to leave tmux history now.
+    expect(onHistoryNavigation.mock.calls).toEqual([["settle", "accepted", true]]);
+
+    // At the bottom of history, asking to settle would jump to the new output.
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    socket.send.mockClear();
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(sent()).toEqual([]);
+    act(() => { ref.current?.navigateHistory("line-up"); });
+    reply({ type: "historyAck", action: "line-up", inHistory: true });
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(sent().map(({ action }) => action)).toEqual(["line-up", "settle"]);
+    reply({ type: "historyAck", action: "settle", inHistory: true });
+    terminal.emitData("x");
+    reply({ type: "historyAck", action: "settle", inHistory: true });
+    expect(onHistoryInput).toHaveBeenLastCalledWith("x", false);
+  });
+
   it("checks for a frozen view after resizing a pane that shows tmux history", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const ref = createRef<LiveTerminalHandle>();

@@ -9,7 +9,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from tmux_console.app import create_app
 from tmux_console.pty_bridge import PtyBridge
-from tmux_console.tmux import Session, TmuxClient, TmuxError
+from tmux_console.tmux import Session, SubmittedInput, TmuxClient, TmuxError
 
 
 class FakeTerminalTmux(TmuxClient):
@@ -362,6 +362,84 @@ async def test_failed_claude_continuation_does_not_warm_another_request(monkeypa
             assert (await ws.receive_json())["type"] == expected
         assert tmux.scroll_verifications == [(None, True), ("%9", False), (None, True)]
         assert bridge.writes == []
+        await ws.close()
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_keep_place_reports_where_the_view_is_and_holds_back_later_input(monkeypatch):
+    events: list[object] = []
+
+    class Keeper:
+        def __init__(self, result: bool | TmuxError) -> None:
+            self.result = result
+
+        async def restore(self) -> bool:
+            events.append("restoring")
+            await asyncio.sleep(0.05)
+            events.append("restored")
+            if isinstance(self.result, TmuxError):
+                raise self.result
+            return self.result
+
+    class KeepingTmux(FakeTerminalTmux):
+        async def submit_terminal_input(self, client_pid, session_id, data, terminator):
+            events.append(("plain", data, terminator))
+
+        async def submit_keeping_place(self, client_pid, session_id, data, terminator, agent):
+            events.append((client_pid, session_id, data, terminator, agent))
+            if data == b"refused":
+                raise TmuxError("the attached tmux pane did not accept staged input")
+            return {
+                b"history": SubmittedInput(in_history=True),
+                b"unknown": SubmittedInput(in_history=False),
+                b"back": SubmittedInput(in_history=False, keeper=Keeper(True)),
+                b"gone": SubmittedInput(in_history=False, keeper=Keeper(False)),
+                b"closed": SubmittedInput(in_history=False, keeper=Keeper(TmuxError("can't find pane"))),
+            }[data]
+
+    class RecordingBridge(FakePtyBridge):
+        async def write(self, data: bytes) -> bool:
+            events.append(data)
+            return True
+
+    bridge = RecordingBridge([])
+
+    async def fake_attach(cls, *_args, **_kwargs):
+        return bridge
+
+    monkeypatch.setattr(PtyBridge, "attach", classmethod(fake_attach))
+    client = TestClient(TestServer(create_app(tmux=KeepingTmux(), base_path="")))
+    try:
+        await client.start_server()
+        ws = await client.ws_connect("/ws/terminal?session=agent")
+        assert (await ws.receive_json())["type"] == "ready"
+
+        async def submit(data: str, **extra: object) -> None:
+            await ws.send_json({"type": "submit", "id": data, "data": data, "terminator": "enter", **extra})
+
+        await submit("plain")
+        assert await ws.receive_json() == {"type": "inputAck", "id": "plain"}
+        assert events == [("plain", b"plain", "enter")]
+        for data, place in (("history", "kept"), ("unknown", "lost")):
+            await submit(data, keepPlace="agy")
+            assert await ws.receive_json() == {"type": "inputAck", "id": data, "place": place}
+        await submit("refused", keepPlace="claude")
+        assert await ws.receive_json() == {"type": "inputNack", "id": "refused"}
+        assert events[-1] == (4321, "$1", b"refused", "enter", "claude")
+
+        for data, kept in (("back", True), ("gone", False), ("closed", False)):
+            events.clear()
+            await submit(data, keepPlace="claude")
+            # Page Up pressed meanwhile must not scroll the agent too early.
+            await ws.send_bytes(b"\x1b[5~")
+            assert await ws.receive_json() == {"type": "inputAck", "id": data, "place": "pending"}
+            assert await ws.receive_json() == {"type": "placeAck", "id": data, "kept": kept}
+            async with asyncio.timeout(1):
+                while b"\x1b[5~" not in events:
+                    await asyncio.sleep(0.01)
+            assert events[1:] == ["restoring", "restored", b"\x1b[5~"]
         await ws.close()
     finally:
         await client.close()

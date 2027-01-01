@@ -46,11 +46,22 @@ export interface ApplicationScrollResult {
   message?: string;
 }
 
+/** Where a submission left the text that was on screen. */
+export type TerminalPlace = "kept" | "lost" | "disconnected";
+export interface TerminalSubmission {
+  accepted: Promise<boolean>;
+  place: Promise<TerminalPlace>;
+  /** The terminal shows no new output until this is called. */
+  resume: () => void;
+}
+
 export interface LiveTerminalHandle {
   capture: () => Promise<TerminalCaptureSnapshot>;
   send: (data: string) => boolean;
   paste: (data: string) => boolean;
   submit: (data: string, terminator: TerminalSubmissionTerminator) => Promise<boolean>;
+  /** Sends like `submit`, but leaves the terminal where the user is reading. */
+  submitKeepingPlace: (data: string, terminator: TerminalSubmissionTerminator) => TerminalSubmission;
   focus: () => void;
   redraw: () => boolean;
   navigateHistory: (action: TerminalHistoryAction) => boolean;
@@ -102,6 +113,8 @@ interface TerminalAttachmentFeedback {
 const encoder = new TextEncoder();
 const ANTIGRAVITY_INITIAL_PAINT_MS = 200;
 const SUBMISSION_TIMEOUT_MS = 5_000;
+// The server gives up after about 7 seconds.
+const PLACE_TIMEOUT_MS = 9_000;
 let submissionCounter = 0;
 
 function isMacBrowser(): boolean {
@@ -248,6 +261,10 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
     ) => Promise<boolean>>(
       async () => false,
     );
+    const submitKeepingPlaceRef = useRef<LiveTerminalHandle["submitKeepingPlace"]>(
+      () => ({ accepted: Promise.resolve(false), place: Promise.resolve("disconnected"), resume: () => {} }),
+    );
+    const [keepingPlace, setKeepingPlace] = useState(false);
     const [awayFromLive, setAwayFromLive] = useState(false);
     const [attachmentDragActive, setAttachmentDragActive] = useState(false);
     const [attachmentUploadPending, setAttachmentUploadPending] = useState(false);
@@ -530,6 +547,9 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       submit(data: string, terminator: TerminalSubmissionTerminator) {
         return submitRef.current(data, terminator);
       },
+      submitKeepingPlace(data: string, terminator: TerminalSubmissionTerminator) {
+        return submitKeepingPlaceRef.current(data, terminator);
+      },
       focus() {
         terminalRef.current?.focus();
       },
@@ -574,6 +594,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
     useEffect(() => {
       if (!hostRef.current) return;
       setAwayFromLive(false);
+      setKeepingPlace(false);
       let cancelled = false;
       let ended = false;
       let evicted = false;
@@ -884,43 +905,108 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       });
       historyTypingRef.current = historyTyping;
 
-      const settleSubmission = (id: string, accepted: boolean) => {
+      // Output waits here while the server scrolls an agent back to the text on
+      // screen, and is then painted in one go. Nothing moves in between.
+      let holds = 0;
+      let heldOutput: Uint8Array[] = [];
+      const holdOutput = () => {
+        holds += 1;
+        setKeepingPlace(true);
+        let timer = 0;
+        let released = false;
+        const resume = () => {
+          if (released) return;
+          released = true;
+          window.clearTimeout(timer);
+          holds -= 1;
+          if (holds > 0 || cancelled) return;
+          const output = new Uint8Array(heldOutput.reduce((length, data) => length + data.length, 0));
+          let offset = 0;
+          for (const data of heldOutput) {
+            output.set(data, offset);
+            offset += data.length;
+          }
+          heldOutput = [];
+          setKeepingPlace(false);
+          if (output.length > 0) terminal.write(output);
+        };
+        // Never leave the terminal frozen, whatever happens to the caller.
+        timer = window.setTimeout(resume, PLACE_TIMEOUT_MS + 3_000);
+        return resume;
+      };
+
+      const pendingPlaces = new Map<string, { resolve: (place: TerminalPlace) => void; timer: number }>();
+      // While a submission holds the view at the bottom of tmux history, it looks
+      // like one left there by an earlier visit. That one is left automatically.
+      let keptInHistory = false;
+      const settlePlace = (id: string, place: TerminalPlace) => {
+        const pending = pendingPlaces.get(id);
+        if (!pending) return;
+        window.clearTimeout(pending.timer);
+        pendingPlaces.delete(id);
+        pending.resolve(place);
+      };
+
+      const settleSubmission = (id: string, accepted: boolean, place?: string) => {
         const pending = pendingSubmissions.get(id);
         if (!pending) return;
         window.clearTimeout(pending.timer);
         pendingSubmissions.delete(id);
+        const inHistory = accepted && place === "kept";
         if (accepted) {
-          terminal.scrollToBottom();
-          setAwayFromLive(false);
-          historyTyping.setInHistory(false);
-          historyNavigationRef.current?.("exit", "accepted");
+          keptInHistory = inHistory;
+          historyTyping.setInHistory(inHistory);
+          if (inHistory) historyNavigationRef.current?.("settle", "accepted", true);
+          else historyNavigationRef.current?.("exit", "accepted");
         }
+        if (!pendingPlaces.has(id)) {
+          if (accepted) {
+            terminal.scrollToBottom();
+            setAwayFromLive(false);
+          }
+        } else if (!accepted) settlePlace(id, "disconnected");
+        // An older server does not say, and has already left the place.
+        else if (place !== "pending") settlePlace(id, inHistory ? "kept" : "lost");
         pending.resolve(accepted);
       };
 
       const rejectPendingSubmissions = () => {
         for (const id of [...pendingSubmissions.keys()]) settleSubmission(id, false);
+        for (const id of [...pendingPlaces.keys()]) settlePlace(id, "disconnected");
       };
 
-      submitRef.current = async (data: string, terminator: TerminalSubmissionTerminator) => {
+      const sendSubmission = (
+        id: string, data: string, terminator: TerminalSubmissionTerminator, keepPlace?: string,
+      ) => {
         const socket = socketRef.current;
-        if (socket?.readyState !== WebSocket.OPEN || terminalRef.current !== terminal) return false;
-        const id = nextSubmissionId();
+        if (socket?.readyState !== WebSocket.OPEN || terminalRef.current !== terminal) return Promise.resolve(false);
         return new Promise<boolean>((resolve) => {
           const timer = window.setTimeout(() => settleSubmission(id, false), SUBMISSION_TIMEOUT_MS);
           pendingSubmissions.set(id, { resolve, timer });
           try {
-            socket.send(JSON.stringify({ type: "submit", id, data, terminator }));
+            socket.send(JSON.stringify({ type: "submit", id, data, terminator, keepPlace }));
           } catch {
             settleSubmission(id, false);
           }
         });
       };
+      submitRef.current = (data, terminator) => sendSubmission(nextSubmissionId(), data, terminator);
+      submitKeepingPlaceRef.current = (data, terminator) => {
+        const id = nextSubmissionId();
+        const resume = holdOutput();
+        const place = new Promise<TerminalPlace>((resolve) => {
+          const timer = window.setTimeout(() => settlePlace(id, "lost"), PLACE_TIMEOUT_MS);
+          pendingPlaces.set(id, { resolve, timer });
+        });
+        const accepted = sendSubmission(id, data, terminator, agentKindRef.current ?? "other");
+        void accepted.then((sent) => { if (!sent) settlePlace(id, "disconnected"); });
+        return { accepted, place, resume };
+      };
 
       // An earlier visit can leave a pane at the bottom of tmux history, and so
       // can resizing one that is scrolled back. It looks live there but is frozen.
       const leaveHistoryBottom = () => {
-        if (historyTyping.mayBeInHistory) requestHistory("settle", historyNavigationRef.current);
+        if (historyTyping.mayBeInHistory && !keptInHistory) requestHistory("settle", historyNavigationRef.current);
       };
 
       const sendResize = () => {
@@ -970,7 +1056,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         sendViewFocus();
         scheduleFitAndResize();
         // Another window or device may have scrolled this pane back meanwhile.
-        if (document.visibilityState === "visible" && document.hasFocus()) {
+        if (document.visibilityState === "visible" && document.hasFocus() && !keptInHistory) {
           requestHistory("settle", historyNavigationRef.current);
         }
       };
@@ -992,7 +1078,8 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
             initialPaintTimer = window.setTimeout(revealInitialPaint, ANTIGRAVITY_INITIAL_PAINT_MS);
           }
         }
-        terminal.write(data);
+        if (holds > 0) heldOutput.push(data);
+        else terminal.write(data);
       };
 
       const connect = () => {
@@ -1030,11 +1117,15 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
               message?: string;
               action?: string;
               inHistory?: boolean;
+              place?: string;
+              kept?: boolean;
             };
             if (message.type === "inputAck" && message.id) {
-              settleSubmission(message.id, true);
+              settleSubmission(message.id, true, message.place);
             } else if (message.type === "inputNack" && message.id) {
               settleSubmission(message.id, false);
+            } else if (message.type === "placeAck" && message.id) {
+              settlePlace(message.id, message.kept === true ? "kept" : "lost");
             } else if (
               (message.type === "applicationScrollAck" || message.type === "applicationScrollNack")
               && message.id
@@ -1055,6 +1146,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
                 requests.shift();
                 if (requests.length === 0) historyRequestsRef.current.delete(socket);
                 if (message.type === "historyAck") {
+                  keptInHistory = false;
                   historyTyping.setInHistory(message.inHistory === true || requests.some(
                     ({ action }) => action === "page-up" || action === "line-up",
                   ));
@@ -1063,6 +1155,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
               }
             } else if (message.type === "ready") {
               attempts = 0;
+              keptInHistory = false;
               historyTyping.setInHistory(message.inHistory === true);
               leaveHistoryBottom();
               sendViewFocus();
@@ -1139,6 +1232,9 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         cancelled = true;
         revealInitialPaint();
         submitRef.current = async () => false;
+        submitKeepingPlaceRef.current = () => (
+          { accepted: Promise.resolve(false), place: Promise.resolve("disconnected"), resume: () => {} }
+        );
         rejectPendingSubmissions();
         onStateChange("disconnected");
         window.clearTimeout(reconnectTimer);
@@ -1239,6 +1335,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
             Jump to live
           </button>
         )}
+        {keepingPlace && <div className="terminal-keeping-place" role="status">Keeping your place…</div>}
         {(attachmentDragActive || attachmentUploadPending) && (
           <div className="terminal-attachment-drop-overlay" role="status" aria-live="polite">
             <AttachmentIcon />

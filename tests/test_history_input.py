@@ -18,7 +18,7 @@ import pytest
 
 from tests.test_native_scroll import tmux_supports_client_key_dispatch
 from tmux_console.pty_bridge import PtyBridge
-from tmux_console.tmux import TmuxClient
+from tmux_console.tmux import SubmittedInput, TmuxClient, TmuxError
 
 pytestmark = pytest.mark.skipif(
     not tmux_supports_client_key_dispatch(),
@@ -98,6 +98,11 @@ class Console:
     async def submit(self, text: str) -> None:
         await self.client.submit_terminal_input(
             self.bridge.client_pid, self.session_id, text.encode(), "enter"
+        )
+
+    async def keep(self, text: str, agent: str = "agy") -> SubmittedInput:
+        return await self.client.submit_keeping_place(
+            self.bridge.client_pid, self.session_id, text.encode(), "enter", agent,
         )
 
     def view(self) -> str:
@@ -241,3 +246,57 @@ async def test_settle_keeps_a_scrolled_back_view_and_leaves_the_bottom(console: 
     assert await console.navigate("settle") is False
     assert console.view() == ":"
     assert console.received() == b""
+
+
+@pytest.mark.parametrize("pages", [0, 2])
+async def test_staged_input_can_leave_the_view_in_place(console: Console, pages: int) -> None:
+    for _ in range(pages):
+        await console.navigate("page-up")
+    shown = console.tmux("capture-pane", "-p", "-t", console.pane) if not pages else console.view()
+
+    submitted = await console.keep("please continue\nwith the tests")
+
+    assert submitted == (True, None)
+    # tmux leaves the paste markers out in copy mode, and the lines would then
+    # arrive as separate messages.
+    delivered = b"\x1b[200~please continue\rwith the tests\x1b[201~\r"
+    await console.wait(lambda: console.received() == delivered)
+    if pages:
+        assert console.view() == shown == "copy-mode:36"
+    else:
+        assert console.view() == "copy-mode:0"
+        assert console.tmux("capture-pane", "-p", "-t", console.pane) == shown
+    # The view scrolls on from there, and Live still works.
+    assert await console.navigate("line-up") is True
+    assert console.view() == f"copy-mode:{18 * pages + 1}"
+    assert await console.navigate("exit") is False
+    assert console.received() == delivered
+    assert console.received("other") == b""
+
+
+async def test_keeping_the_view_never_sends_an_unmarked_line_break(console: Console) -> None:
+    # A plain line is safe for any program. Several would run one by one.
+    await console.navigate("page-up")
+    assert await console.keep("ls -l", "shells") == (True, None)
+    await console.wait(lambda: console.received() == b"ls -l\r")
+    assert console.view() == "copy-mode:18"
+
+    assert await console.keep("first\nsecond", "shells") == (False, None)
+    await console.wait(lambda: console.received() == b"ls -l\r\x1b[200~first\rsecond\x1b[201~\r")
+    assert console.view() == ":"
+
+
+async def test_keeping_the_view_does_not_let_text_end_its_own_paste(console: Console) -> None:
+    await console.navigate("page-up")
+    assert await console.keep("one\x1b[201~\ntwo") == (True, None)
+    await console.wait(lambda: console.received() == b"\x1b[200~one\rtwo\x1b[201~\r")
+
+
+async def test_keeping_the_view_sends_nothing_to_a_pane_that_refuses_input(console: Console) -> None:
+    await console.navigate("page-up")
+    console.tmux("select-pane", "-d", "-t", console.pane)
+    with pytest.raises(TmuxError):
+        await console.keep("keep this draft")
+    console.tmux("select-pane", "-e", "-t", console.pane)
+    assert console.received() == b""
+    assert console.view() == "copy-mode:18"

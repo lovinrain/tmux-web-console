@@ -72,6 +72,7 @@ describe("InputBar", () => {
     fireEvent.input(input, { target: { value: "question while reading" } });
     fireEvent.click(screen.getByRole("button", { name: "Send & keep view" }));
     await waitFor(() => expect(onSubmitKeepingView).toHaveBeenCalledExactlyOnceWith("question while reading", "enter"));
+    expect(await screen.findByText(/^Sent\. Your place in the terminal is kept/)).toBeInTheDocument();
     await waitFor(() => expect(input).toHaveValue(""));
     expect(props.onSubmit).toHaveBeenCalledOnce();
   });

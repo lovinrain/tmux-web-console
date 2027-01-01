@@ -20,7 +20,8 @@ export function HeldTerminalView({ snapshot, sessionName, agentState, connection
       <header className="held-terminal-header">
         <div className="held-terminal-label">
           <strong><PinIcon filled /> View held · {sessionName}</strong>
-          <span>Visible area captured at <time dateTime={new Date(snapshot.capturedAt).toISOString()}>
+          <span>Could not scroll back to this text, so this is a picture from <time
+            dateTime={new Date(snapshot.capturedAt).toISOString()}>
             {new Date(snapshot.capturedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </time> · This tab only</span>
         </div>

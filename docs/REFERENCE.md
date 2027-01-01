@@ -220,8 +220,8 @@ can take Page Down. In Grok's inline mode, `Live` only leaves tmux history.
 While these controls show tmux history, text typed or pasted into the terminal
 goes to `Staged input` and the view stays where it is. The text used to run
 tmux's copy-mode commands instead of reaching the agent. `Send + Enter` then
-delivers it and returns to the live output; `Send & keep view` keeps a picture of
-what you were reading. In `Focus`, or with the staged input hidden, the text goes
+delivers it and returns to the live output; `Send & keep view` delivers it and
+stays where you are reading. In `Focus`, or with the staged input hidden, the text goes
 to the floating input, so the terminal keeps its size. A phone opens its `Input`
 view instead, and tmux can shift the text by up to a screen as the terminal gets
 shorter. At the latest output, typing goes straight to the terminal again.

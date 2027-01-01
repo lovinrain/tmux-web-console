@@ -213,6 +213,7 @@ from .tmux import (
     TMUX_INPUT_KEYS,
     TMUX_LAUNCH_MODES,
     Session,
+    SubmittedInput,
     TmuxClient,
     TmuxError,
     TmuxPaneInputUnavailableError,
@@ -6746,6 +6747,7 @@ def create_app(
                             continue
 
                         accepted = False
+                        submitted: SubmittedInput | None = None
                         if isinstance(input_data, str):
                             try:
                                 encoded = input_data.encode("utf-8")
@@ -6756,10 +6758,16 @@ def create_app(
                                     if payload["type"] == "input":
                                         accepted = await bridge.write(encoded)
                                     elif encoded and isinstance(terminator := payload.get("terminator"), str):
+                                        agent = payload.get("keepPlace")
                                         try:
-                                            await app[TMUX_KEY].submit_terminal_input(
-                                                bridge.client_pid, session.id, encoded, terminator,
-                                            )
+                                            if isinstance(agent, str):
+                                                submitted = await app[TMUX_KEY].submit_keeping_place(
+                                                    bridge.client_pid, session.id, encoded, terminator, agent,
+                                                )
+                                            else:
+                                                await app[TMUX_KEY].submit_terminal_input(
+                                                    bridge.client_pid, session.id, encoded, terminator,
+                                                )
                                         except (TmuxError, ValueError) as error:
                                             LOGGER.debug(
                                                 "Staged input failed for client %s: %s",
@@ -6767,20 +6775,28 @@ def create_app(
                                             )
                                         else:
                                             accepted = True
+                        receipt = {"type": "inputAck" if accepted else "inputNack", "id": input_id}
+                        if submitted is not None:
+                            receipt["place"] = (
+                                "kept" if submitted.in_history else "pending" if submitted.keeper else "lost"
+                            )
                         if not websocket.closed:
                             try:
-                                await websocket.send_str(
-                                    json.dumps(
-                                        {
-                                            "type": (
-                                                "inputAck" if accepted else "inputNack"
-                                            ),
-                                            "id": input_id,
-                                        }
-                                    )
-                                )
+                                await websocket.send_json(receipt)
                             except (ConnectionError, RuntimeError):
                                 break
+                        if submitted is not None and submitted.keeper is not None:
+                            # Later input waits, so it cannot scroll the agent meanwhile.
+                            kept = False
+                            with contextlib.suppress(TmuxError):
+                                kept = await submitted.keeper.restore()
+                            if not kept:
+                                LOGGER.info("Could not scroll session %s back to its place", session.name)
+                            if not websocket.closed:
+                                try:
+                                    await websocket.send_json({"type": "placeAck", "id": input_id, "kept": kept})
+                                except (ConnectionError, RuntimeError):
+                                    break
                     elif payload.get("type") == "applicationScroll":
                         continuation = claude_scroll_continuation
                         claude_scroll_continuation = None

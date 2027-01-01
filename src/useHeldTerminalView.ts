@@ -10,7 +10,11 @@ export interface HeldTerminalSnapshot {
   capturedAt: number;
 }
 
-/** One temporary, browser-local image. Never pauses or replaces the live PTY. */
+/**
+ * Sends a message and keeps the terminal where the user is reading. If the
+ * program cannot be brought back there, one temporary, browser-local image takes
+ * its place. The live PTY is never paused or replaced.
+ */
 export function useHeldTerminalView(
   terminal: RefObject<LiveTerminalHandle | null>,
   context: string,
@@ -69,31 +73,39 @@ export function useHeldTerminalView(
       && sourceRef.current.enabled
       && terminal.current === target;
     setError(null);
-    if (snapshotRef.current?.context !== source.context) {
+    if (snapshotRef.current?.context === source.context) {
+      // The image is already up, so the terminal behind it can show new output.
+      try { return await target.submit(data, terminator); } catch { return false; }
+    }
+    const showImage = async () => {
       let url: string | null = null;
       try {
+        // The terminal still shows what it did before the message was sent.
         const captured = await target.capture();
-        if (!stillCurrent()) return false;
         const blob = await new Promise<Blob>((resolve, reject) => captured.canvas.toBlob(
           (value) => value ? resolve(value) : reject(new Error("Image capture failed")), "image/png",
         ));
-        if (!stillCurrent()) return false;
+        if (!stillCurrent()) return;
         url = URL.createObjectURL(blob);
         urlsRef.current.add(url);
         setSnapshot({ context: source.context, url, width: captured.width,
           height: captured.height, capturedAt: Date.now() });
-        // Commit the frozen view before the question can redraw the live screen.
-        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+        // Cover the terminal before it catches up. A hidden page paints no frames.
+        await new Promise<void>((resolve) => {
+          window.requestAnimationFrame(() => resolve());
+          window.setTimeout(resolve, 250);
+        });
       } catch {
         if (url) revoke(url);
         if (stillCurrent()) setError({ context: source.context,
-          message: "Could not keep this view. Nothing was sent; your draft is still available." });
-        return false;
+          message: "Your message was sent, but this view could not be kept." });
       }
-    }
-    if (!stillCurrent()) return false;
-    // The staged send leaves tmux history while the captured image stays visible.
-    try { return await target.submit(data, terminator); } catch { return false; }
+    };
+    const submission = target.submitKeepingPlace(data, terminator);
+    void submission.place
+      .then((place) => place === "lost" && stillCurrent() ? showImage() : undefined)
+      .finally(submission.resume);
+    try { return await submission.accepted; } catch { return false; }
   }, [terminal, revoke]);
 
   return {

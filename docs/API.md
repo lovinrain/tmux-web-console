@@ -1309,7 +1309,16 @@ input, `{type:"submit",id,data,terminator}` takes draft text and a
 terminator of `"none"`, `"enter"`, or `"tab"`. The server leaves tmux copy mode,
 pastes with the pane's bracketed-paste setting, and sends the requested key.
 `inputAck` confirms the bytes were queued in the pane. `inputNack` or a missing
-acknowledgment leaves the browser draft available. Consumers
+acknowledgment leaves the browser draft available.
+
+Add `keepPlace` to a submission to leave the view where the user is reading. Its
+value is the detected agent, such as `"claude"`, or any other string. `inputAck`
+then has a `place`: `"kept"` if the pane now shows tmux history at the same text,
+`"lost"` if the program is at its latest output, or `"pending"` while the server
+scrolls a full-screen Claude, Codex, Grok or OpenCode back. That ends within
+about seven seconds with `{type:"placeAck",id,kept}`. The server reads no other
+message from this client until then. Hold back PTY output meanwhile to hide the
+scrolling. Consumers
 should follow the behavior of the web client in `src/api.ts` and
 `src/components/LiveTerminal.tsx`. A terminal WebSocket is a live tmux
 attachment: arbitrary input can execute commands.

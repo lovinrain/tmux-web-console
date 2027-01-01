@@ -506,7 +506,7 @@ export const FloatingStagedInput = forwardRef<
           {onSendKeepingView && <button
             type="button"
             aria-label="Send & keep view"
-            title="Keep the visible terminal as a snapshot and send this draft followed by Enter"
+            title="Send this draft followed by Enter and stay where you are reading"
             disabled={!sendKeepingViewEnabled || !value || sendPending}
             onClick={async () => {
               if (sendingRef.current) return;

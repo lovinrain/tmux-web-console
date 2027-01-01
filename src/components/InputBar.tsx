@@ -315,6 +315,7 @@ type DraftStatus =
   | "sending"
   | "sent"
   | "sent-memo-cleanup-error"
+  | "sent-in-place"
   | "unconfirmed"
   | "queueing"
   | "queued"
@@ -947,7 +948,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
     actionPendingRef.current = false;
     setActionPending(false);
     if (memoCleanupFailed) setStatus("sent-memo-cleanup-error");
-    else if (draftCleared) setStatus("sent");
+    else if (draftCleared) setStatus(keepView ? "sent-in-place" : "sent");
     clearAttachmentPreviews();
     resizeTextarea(textarea);
     textarea.focus();
@@ -1064,6 +1065,8 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
   let statusText: string;
   if (status === "sent") {
     statusText = "Written once to the attached tmux PTY; the local draft was cleared.";
+  } else if (status === "sent-in-place") {
+    statusText = "Sent. Your place in the terminal is kept; Live returns to the newest output.";
   } else if (status === "sent-memo-cleanup-error") {
     statusText = "Delivered, but its memo entry could not be removed. Delete that entry manually; do not send it again.";
   } else if (status === "sending") {
@@ -1303,7 +1306,7 @@ const SessionComposer = forwardRef<SessionComposerHandle, InputBarProps>(functio
               type="button"
               className="secondary-button composer-send-keep-view"
               aria-label="Send & keep view"
-              title="Keep a snapshot of the visible terminal, then send staged input followed by Enter"
+              title="Send staged input followed by Enter and stay where you are reading"
               disabled={!enabled || !draftLength || draftActionPending}
               onClick={() => void sendDraft("enter", true)}
             >

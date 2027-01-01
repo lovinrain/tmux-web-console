@@ -2001,10 +2001,9 @@ export function ConsoleScreen({
     return false;
   }, [connection, forgetTmuxScrollTarget, nativeScrollProfile, pane?.id, trackScrollUsed, scrollTargetKey]);
   const returnToLiveTerminal = useCallback(() => {
-    if (heldView.snapshot) {
-      heldView.release();
-      onSessionRead?.(sessionName);
-    }
+    // Also gives up a place that is still being restored.
+    heldView.release();
+    if (heldView.snapshot) onSessionRead?.(sessionName);
     tmuxScrollResetVersionRef.current = ++scrollActionVersionRef.current;
     setApplicationScrollMessage(null);
     if (scrollAgentKind === "grok" && pane?.alternate_on) {

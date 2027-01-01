@@ -102,3 +102,23 @@ html[data-theme="light"] .held-terminal-view {
   height: auto;
   margin-inline: auto;
 }
+
+/* Most agents are back in place sooner, so do not flash a label. */
+.terminal-keeping-place {
+  position: absolute;
+  right: 18px;
+  bottom: 48px; /* Above the tmux status line, which has the same color. */
+  z-index: 3;
+  padding: 8px 14px;
+  color: var(--ink);
+  background: var(--acid);
+  border-radius: 99px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  font-size: 11px;
+  pointer-events: none;
+  animation: terminal-keeping-place 0.2s 0.7s both;
+}
+
+@keyframes terminal-keeping-place {
+  from { opacity: 0; }
+}

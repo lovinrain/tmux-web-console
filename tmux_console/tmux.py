@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import NamedTuple, TypedDict
 from weakref import WeakValueDictionary
 
+from .keep_place import RESTORABLE_AGENTS, PlaceKeeper, line_keys
+
 # tmux versions may return this separator as either the control byte or the
 # literal text ``\037`` in format output.
 FORMAT_FIELD_SEPARATOR = "\x1f"
@@ -112,6 +114,9 @@ MAY_HAVE_HISTORY_PROMPT = (
     "#{P:#{?#{==:#{pane_mode},copy-mode},1,}}}"
 )
 STAGED_INPUT_TERMINATORS = {"none": b"", "enter": b"\r", "tab": b"\t"}
+# tmux leaves out the paste markers for a pane in copy mode and cannot tell
+# whether its program wants them. These agents always do at their prompt.
+MARKED_PASTE_AGENTS = RESTORABLE_AGENTS | {"agy", "omp", "pi"}
 APPLICATION_SCROLL_DIRECTIONS = frozenset({"up", "down"})
 APPLICATION_SCROLL_PROFILES = frozenset({"wheel", "alt-wheel", "claude", "codex"})
 SGR_MOUSE_REPORTING = "#{&&:#{mouse_any_flag},#{mouse_sgr_flag}}"
@@ -138,6 +143,24 @@ LOGGER = logging.getLogger("muxdeck")
 class _DispatchedPane(NamedTuple):
     pane_id: str
     in_history: bool
+
+
+class _ClientView(NamedTuple):
+    pane_id: str
+    in_history: bool
+    alternate_on: bool
+    width: int
+    height: int
+    pane_pid: int
+    screen: str
+
+
+class SubmittedInput(NamedTuple):
+    """Where a submission left the view that the user was reading."""
+
+    in_history: bool
+    # Brings a full-screen agent back, which jumps to its latest output.
+    keeper: PlaceKeeper | None = None
 
 
 class _PaneIdentity(TypedDict):
@@ -1201,42 +1224,143 @@ class TmuxClient:
     ) -> None:
         """Leave history and queue a staged submission in the attached pane."""
         session_id = validate_tmux_session_id(session_id)
+        key = self._staged_input_key(terminator)
+        # Let tmux bracket the draft according to the receiving pane. The
+        # requested key follows the paste.
+        await self._paste_staged_input(
+            client_pid, session_id, [("-p", data.replace(b"\r\n", b"\n")), ("-r", key)],
+            COPY_MODE_OR_LIVE, first=CANCEL_COPY_MODE,
+        )
+
+    async def submit_keeping_place(
+        self, client_pid: int, session_id: str, data: bytes, terminator: str, agent: str,
+    ) -> SubmittedInput:
+        """Queue a staged submission and leave the text on screen where it is.
+
+        tmux history holds the view of a program that prints to the normal
+        screen. A full-screen agent scrolls by itself, so the result says how to
+        bring it back.
+        """
+        session_id = validate_tmux_session_id(session_id)
+        key = self._staged_input_key(terminator)
+        text = data.replace(b"\r\n", b"\n")
+        pane = await self._capture_client_view(client_pid, session_id)
+        if pane.in_history:
+            marked = agent in MARKED_PASTE_AGENTS
+            if not marked and re.search(rb"[\x00-\x1f\x7f]", text):
+                # Sent line by line, this could run as separate commands.
+                await self.submit_terminal_input(client_pid, session_id, data, terminator)
+                return SubmittedInput(in_history=False)
+            if marked:
+                # The text itself must not be able to end the paste.
+                text = b"\x1b[200~" + text.replace(b"\x1b[201~", b"").replace(b"\n", b"\r") + b"\x1b[201~"
+            await self._paste_staged_input(
+                client_pid, session_id, [("-r", text + key)],
+                "#{==:#{pane_mode},copy-mode}",
+            )
+            return SubmittedInput(in_history=True)
+        live = "#{==:#{pane_mode},}"
+        if not pane.alternate_on:
+            # Entering history in the same command keeps the screen as it is.
+            entered = await self._paste_staged_input(
+                client_pid, session_id, [("-p", text), ("-r", key)], live, last="copy-mode -e",
+            )
+            return SubmittedInput(in_history=entered.in_history)
+        sent = await self._paste_staged_input(
+            client_pid, session_id, [("-p", text), ("-r", key)], live,
+        )
+        if agent not in RESTORABLE_AGENTS or sent.pane_id != pane.pane_id:
+            return SubmittedInput(in_history=False)
+        return SubmittedInput(in_history=False, keeper=self._place_keeper(pane, agent))
+
+    def _place_keeper(self, pane: _ClientView, agent: str) -> PlaceKeeper:
+        target = pane.pane_id
+        # Stop if the agent exits, closes its screen or is put in copy mode.
+        conditions = [
+            f"#{{==:#{{pane_pid}},{pane.pane_pid}}}", "#{alternate_on}", "#{==:#{pane_mode},}",
+            "#{==:#{pane_dead},0}", "#{==:#{pane_input_off},0}",
+        ]
+        if agent in {"claude", "grok"}:
+            conditions.append(SGR_MOUSE_REPORTING)
+        condition = conditions[0]
+        for other in conditions[1:]:
+            condition = f"#{{&&:{condition},{other}}}"
+
+        async def look() -> str:
+            return await self.run(["capture-pane", "-p", "-t", target])
+
+        async def scroll(keys: bytes) -> bool:
+            # A raw named buffer bypasses synchronized panes and mouse bindings.
+            buffer = f"muxdeck-scroll-{secrets.token_hex(12)}"
+            refused = await self.run([
+                "set-buffer", "-b", buffer, keys.decode("ascii"), ";",
+                "if-shell", "-F", "-t", target, condition,
+                f"paste-buffer -r -d -b {buffer} -t {target}",
+                f"delete-buffer -b {buffer} ; display-message -p refused",
+            ])
+            return not refused.strip()
+
+        return PlaceKeeper(
+            pane.screen, lambda rows: line_keys(agent, rows, pane.width, pane.height), look, scroll,
+        )
+
+    async def _capture_client_view(self, client_pid: int, session_id: str) -> _ClientView:
+        """Read the pane that this exact client shows, including an independent one."""
+        buffer = f"muxdeck-place-{secrets.token_hex(12)}"
+        async with self._command_lock(self._history_dispatch_lock):
+            try:
+                pane = await self._dispatch_client_command(
+                    client_pid, session_id, f"capture-pane -b {buffer}", COPY_MODE_OR_LIVE,
+                    rejection_message="the attached tmux pane did not accept staged input",
+                )
+                facts = await self.run([
+                    "display-message", "-p", "-t", pane.pane_id,
+                    "#{alternate_on}:#{pane_width}:#{pane_height}:#{pane_pid}",
+                ])
+                # A tmux command can open its standard output only once.
+                screen = await self.run(["show-buffer", "-b", buffer])
+            finally:
+                await self._delete_buffer_exact(buffer)
+        alternate_on, width, height, pane_pid = facts.strip().split(":")
+        return _ClientView(
+            pane.pane_id, pane.in_history, alternate_on == "1", int(width), int(height), int(pane_pid), screen,
+        )
+
+    @staticmethod
+    def _staged_input_key(terminator: str) -> bytes:
         if terminator not in STAGED_INPUT_TERMINATORS:
             raise ValueError("invalid staged input terminator")
-        key = STAGED_INPUT_TERMINATORS[terminator]
-        buffer_name = f"muxdeck-staged-{secrets.token_hex(12)}"
-        key_buffer = f"{buffer_name}-key" if key else None
+        return STAGED_INPUT_TERMINATORS[terminator]
+
+    async def _paste_staged_input(
+        self, client_pid: int, session_id: str, parts: Sequence[tuple[str, bytes]],
+        mode_condition: str, *, first: str = "", last: str = "",
+    ) -> _DispatchedPane:
+        """Paste each part with its `paste-buffer` flag, all in one tmux command."""
         accepts_input = (
             "#{&&:#{==:#{pane_dead},0},#{&&:#{==:#{pane_input_off},0},"
             "#{!=:#{@muxdeck_input_owner},stdio}}}"
         )
-        condition = f"#{{&&:{COPY_MODE_OR_LIVE},{accepts_input}}}"
+        name = f"muxdeck-staged-{secrets.token_hex(12)}"
+        buffers = {f"{name}-{index}": part for index, part in enumerate(parts) if part[1]}
         async with self._command_lock(self._history_dispatch_lock):
             try:
-                # Load the draft via stdin and let tmux bracket it according
-                # to the receiving pane. The requested key follows the paste.
-                await self._run_command(
-                    [*self.command_prefix, "load-buffer", "-b", buffer_name, "-"],
-                    input_data=data.replace(b"\r\n", b"\n"),
-                )
-                commands = f"{CANCEL_COPY_MODE} ; paste-buffer -d -p -b {buffer_name}"
-                if key_buffer:
+                for buffer, (_, content) in buffers.items():
+                    # Load the draft via stdin, which has no length limit.
                     await self._run_command(
-                        [*self.command_prefix, "load-buffer", "-b", key_buffer, "-"],
-                        input_data=key,
+                        [*self.command_prefix, "load-buffer", "-b", buffer, "-"], input_data=content,
                     )
-                    commands += f" ; paste-buffer -d -r -b {key_buffer}"
-                await self._dispatch_client_command(
+                pastes = [f"paste-buffer -d {flag} -b {buffer}" for buffer, (flag, _) in buffers.items()]
+                return await self._dispatch_client_command(
                     client_pid,
                     session_id,
-                    commands,
-                    condition,
+                    " ; ".join(command for command in (first, *pastes, last) if command),
+                    f"#{{&&:{mode_condition},{accepts_input}}}",
                     rejection_message="the attached tmux pane did not accept staged input",
                 )
             finally:
-                await self._delete_buffer_exact(buffer_name)
-                if key_buffer:
-                    await self._delete_buffer_exact(key_buffer)
+                for buffer in buffers:
+                    await self._delete_buffer_exact(buffer)
 
     async def _return_grok_to_live(
         self, client_pid: int, session_id: str, pane_id: str,

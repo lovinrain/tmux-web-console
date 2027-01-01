@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveTerminalHandle } from "./components/LiveTerminal";
+import type { LiveTerminalHandle, TerminalPlace } from "./components/LiveTerminal";
 import type { TerminalCaptureSnapshot } from "./terminalCapture";
 import { useHeldTerminalView } from "./useHeldTerminalView";
 
@@ -14,12 +14,28 @@ function capture(): TerminalCaptureSnapshot {
 }
 
 function setup() {
-  const target = { capture: vi.fn(async () => capture()), submit: vi.fn(async () => true) };
+  const resume = vi.fn();
+  let settle!: (place: TerminalPlace) => void;
+  const target = {
+    capture: vi.fn(async () => capture()),
+    submit: vi.fn(async () => true),
+    submitKeepingPlace: vi.fn(() => ({
+      accepted: Promise.resolve(true),
+      place: new Promise<TerminalPlace>((resolve) => { settle = resolve; }),
+      resume,
+    })),
+  };
   const terminal = { current: target as unknown as LiveTerminalHandle | null };
   const hook = renderHook(({ context, enabled }) => useHeldTerminalView(terminal, context, enabled), {
     initialProps: { context: "session-1:pane-1", enabled: true },
   });
-  return { ...hook, target, terminal };
+  const send = async (text: string) => {
+    let accepted = false;
+    await act(async () => { accepted = await hook.result.current.submitKeepingView(text, "enter"); });
+    return accepted;
+  };
+  const place = async (value: TerminalPlace) => { await act(async () => { settle(value); }); };
+  return { ...hook, target, resume, send, place };
 }
 
 beforeEach(() => {
@@ -32,77 +48,88 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("useHeldTerminalView", () => {
-  it("captures once before sending, reuses the original image for more questions, and releases it", async () => {
-    const { result, target } = setup();
-    await act(async () => { expect(await result.current.submitKeepingView("first question", "enter")).toBe(true); });
+  it("stays in the live terminal when the program is still at the same place", async () => {
+    const { result, target, resume, send, place } = setup();
+    // The draft clears as soon as the message arrives, before the place is known.
+    expect(await send("first question")).toBe(true);
+    expect(resume).not.toHaveBeenCalled();
+    await place("kept");
+    expect(resume).toHaveBeenCalledOnce();
+    expect(result.current.snapshot).toBeNull();
+    expect(target.capture).not.toHaveBeenCalled();
+    expect(target.submitKeepingPlace).toHaveBeenCalledExactlyOnceWith("first question", "enter");
+  });
+
+  it("covers the terminal with a picture of the earlier view before it catches up", async () => {
+    const { result, target, resume, send, place } = setup();
+    expect(await send("first question")).toBe(true);
+    await place("lost");
+    await waitFor(() => expect(resume).toHaveBeenCalledOnce());
     expect(target.capture).toHaveBeenCalledOnce();
-    expect(target.capture.mock.invocationCallOrder[0]).toBeLessThan(target.submit.mock.invocationCallOrder[0]);
+    expect(target.capture.mock.invocationCallOrder[0]).toBeLessThan(resume.mock.invocationCallOrder[0]);
     const original = result.current.snapshot;
     expect(original?.url).toBe("blob:held-view");
-    await act(async () => { expect(await result.current.submitKeepingView("second question", "enter")).toBe(true); });
+
+    // More questions keep the same picture.
+    expect(await send("second question")).toBe(true);
+    expect(target.submit).toHaveBeenCalledExactlyOnceWith("second question", "enter");
+    expect(target.submitKeepingPlace).toHaveBeenCalledOnce();
     expect(result.current.snapshot).toBe(original);
-    expect(target.capture).toHaveBeenCalledOnce();
-    expect(target.submit.mock.calls).toEqual([["first question", "enter"], ["second question", "enter"]]);
     act(() => result.current.release());
     expect(result.current.snapshot).toBeNull();
     expect(revokeUrl).toHaveBeenCalledExactlyOnceWith("blob:held-view");
   });
 
-  it("does not send when capture fails", async () => {
-    const { result, target } = setup();
+  it("says that the message was sent if the picture fails, and shows the terminal", async () => {
+    const { result, target, resume, send, place } = setup();
     target.capture.mockRejectedValue(new Error("Hidden terminal"));
-    await act(async () => { expect(await result.current.submitKeepingView("keep my draft", "enter")).toBe(false); });
-    expect(target.submit).not.toHaveBeenCalled();
-    expect(result.current.error).toContain("Nothing was sent");
+    expect(await send("question")).toBe(true);
+    await place("lost");
+    await waitFor(() => expect(resume).toHaveBeenCalledOnce());
+    expect(result.current.error).toContain("was sent");
     expect(result.current.snapshot).toBeNull();
-    expect(createUrl).not.toHaveBeenCalled();
   });
 
-  it("discards a completed snapshot when the native source changes", async () => {
-    const { result, rerender } = setup();
-    await act(async () => { await result.current.submitKeepingView("question", "enter"); });
-    expect(result.current.snapshot).not.toBeNull();
+  it("keeps the draft and shows the terminal when a message is not confirmed", async () => {
+    const { result, target, resume, rerender, send } = setup();
+    target.submitKeepingPlace.mockReturnValue({
+      accepted: Promise.resolve(false), place: Promise.resolve("disconnected"), resume,
+    });
+    expect(await send("uncertain")).toBe(false);
+    expect(resume).toHaveBeenCalledOnce();
+    expect(result.current.snapshot).toBeNull();
+    rerender({ context: "session-1:pane-1", enabled: false });
+    expect(await send("offline")).toBe(false);
+    expect(target.submitKeepingPlace).toHaveBeenCalledOnce();
+  });
+
+  it.each(["another session", "Live"])("shows no picture after switching to %s meanwhile", async (change) => {
+    const { result, target, resume, rerender, send, place } = setup();
+    await send("question");
+    if (change === "Live") act(() => result.current.release());
+    else {
+      rerender({ context: "session-2:pane-2", enabled: true });
+      rerender({ context: "session-1:pane-1", enabled: true });
+    }
+    await place("lost");
+    expect(resume).toHaveBeenCalledOnce();
+    expect(target.capture).not.toHaveBeenCalled();
+    expect(result.current.snapshot).toBeNull();
+  });
+
+  it("discards a picture when its source changes or the page closes", async () => {
+    const { result, rerender, unmount, send, place } = setup();
+    await send("question");
+    await place("lost");
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull());
     rerender({ context: "session-1:pane-2", enabled: true });
     expect(result.current.snapshot).toBeNull();
     expect(revokeUrl).toHaveBeenCalledExactlyOnceWith("blob:held-view");
-  });
 
-  it("cancels a capture across a source switch even if the user returns to the original session", async () => {
-    const { result, target, rerender } = setup();
-    let finishCapture!: (value: TerminalCaptureSnapshot) => void;
-    target.capture.mockImplementation(() => new Promise((resolve) => { finishCapture = resolve; }));
-    let sending!: Promise<boolean>;
-    act(() => { sending = result.current.submitKeepingView("do not send elsewhere", "enter"); });
-    rerender({ context: "session-2:pane-2", enabled: true });
-    rerender({ context: "session-1:pane-1", enabled: true });
-    await act(async () => { finishCapture(capture()); expect(await sending).toBe(false); });
-    expect(target.submit).not.toHaveBeenCalled();
-    expect(createUrl).not.toHaveBeenCalled();
-  });
-
-  it("keeps the snapshot on an unconfirmed send and rejects disconnected submissions", async () => {
-    const { result, target, rerender } = setup();
-    target.submit.mockResolvedValue(false);
-    await act(async () => { expect(await result.current.submitKeepingView("uncertain", "enter")).toBe(false); });
-    expect(result.current.snapshot?.url).toBe("blob:held-view");
-    expect(target.submit).toHaveBeenCalledOnce();
-    rerender({ context: "session-1:pane-1", enabled: false });
-    await act(async () => { expect(await result.current.submitKeepingView("offline", "enter")).toBe(false); });
-    expect(target.submit).toHaveBeenCalledOnce();
-    expect(result.current.snapshot?.url).toBe("blob:held-view");
-  });
-
-  it("releases the image and cancels sending when unmounted before the capture frame commits", async () => {
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
-    const { result, target, unmount } = setup();
-    let sending!: Promise<boolean>;
-    act(() => { sending = result.current.submitKeepingView("cancel on close", "enter"); });
-    await waitFor(() => expect(createUrl).toHaveBeenCalledOnce());
+    await send("question");
+    await place("lost");
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull());
     unmount();
-    await act(async () => { for (const frame of frames) frame(0); expect(await sending).toBe(false); });
-    expect(revokeUrl).toHaveBeenCalledExactlyOnceWith("blob:held-view");
-    expect(target.submit).not.toHaveBeenCalled();
-    vi.restoreAllMocks();
+    expect(revokeUrl).toHaveBeenCalledTimes(2);
   });
 });
