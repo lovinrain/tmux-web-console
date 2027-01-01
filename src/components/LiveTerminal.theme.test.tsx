@@ -525,6 +525,30 @@ describe("LiveTerminal browser copy mode", () => {
     document.dispatchEvent(new MouseEvent("mousemove"));
   });
 
+  it("waits for a Copy mode scroll request before sending another", async () => {
+    let acknowledge!: (accepted: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => { acknowledge = resolve; });
+    const scroll = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(true);
+    render(
+      <LiveTerminal session="agent" ignoreSize={false} browserCopyMode
+        onCopyModeScroll={scroll} theme="dark" {...callbacks} />,
+    );
+    const terminal = terminalMocks.instances[0];
+    const screen = terminal.element!.querySelector(".xterm-screen")!;
+    const wheel = (deltaY: number) => fireEvent.wheel(screen, {
+      deltaY, deltaMode: WheelEvent.DOM_DELTA_LINE,
+    });
+
+    wheel(-3);
+    wheel(-3);
+    expect(scroll.mock.calls).toEqual([["up"]]);
+    expect(terminal.scrollLines).not.toHaveBeenCalled();
+
+    await act(async () => acknowledge(true));
+    wheel(3);
+    expect(scroll.mock.calls).toEqual([["up"], ["down"]]);
+  });
+
   it("uses xterm's forced Option selection path on macOS", () => {
     vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
     render(

@@ -316,11 +316,12 @@ On desktop, `Copy` in the top `VIEW` toolbar temporarily gives mouse selection
 to Muxdeck instead of the foreground TUI. Drag, double-click, and triple-click
 use xterm's local text selection even when the agent has enabled terminal mouse
 reporting; `Ctrl+C` / `Ctrl+V` (or `Cmd+C` / `Cmd+V` on macOS) then use the
-browser clipboard. The wheel navigates local scrollback, or the conversation
-in full-screen Codex. Copying a Codex selection removes display indentation
-and rejoins wrapped text. Turning `Copy` off clears the local selection and
-returns mouse input to the TUI. The choice is
-ephemeral and resets on session changes, workspace overview, mobile layout,
+browser clipboard. The wheel scrolls the conversation in full-screen Codex,
+tmux history in inline Antigravity, and local scrollback elsewhere. Copying a
+Codex or Antigravity selection removes display indentation and rejoins wrapped
+text. Turning `Copy` off clears the local selection and returns mouse control
+to the terminal. Use `Live` to return from tmux history to the latest output.
+Copy mode resets on session changes, workspace overview, mobile layout,
 desktop Focus, or reload.
 
 On desktop, `Focus` in the top `VIEW` toolbar expands the live terminal to the

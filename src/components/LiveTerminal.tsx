@@ -730,7 +730,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         let text = selection;
         if (kind === "copilot") {
           text = stripCopilotCopyBorder(terminal, selection);
-        } else if (kind === "codex" && browserCopyModeRef.current) {
+        } else if (browserCopyModeRef.current && (kind === "codex" || kind === "agy")) {
           text = selectionNoteText(terminal, kind);
         }
         if (!text || text === selection) return;
@@ -835,7 +835,8 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         event.stopImmediatePropagation();
       };
 
-      const handleCopyWheel = (event: WheelEvent) => {
+      let copyScrollPending = false;
+      const handleCopyWheel = async (event: WheelEvent) => {
         if (!browserCopyModeRef.current || !terminalElement) return;
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -849,14 +850,20 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
         const wholeLines = Math.trunc(copyWheelRemainderRef.current);
         if (wholeLines === 0) return;
         copyWheelRemainderRef.current -= wholeLines;
-        const scrollApplication = copyModeScrollRef.current;
-        if (scrollApplication) {
-          if (copySelectionActiveRef.current) return;
-          // The application replaces the visible rows when it scrolls.
-          terminal.clearSelection();
-          void scrollApplication(wholeLines < 0 ? "up" : "down");
-        } else {
+        const scroll = copyModeScrollRef.current;
+        if (!scroll) {
           terminal.scrollLines(wholeLines);
+          return;
+        }
+        if (copySelectionActiveRef.current || copyScrollPending) return;
+
+        // tmux and application scrolling replace rows at the selected coordinates.
+        terminal.clearSelection();
+        copyScrollPending = true;
+        try {
+          await scroll(wholeLines < 0 ? "up" : "down");
+        } finally {
+          copyScrollPending = false;
         }
       };
 

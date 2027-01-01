@@ -52,7 +52,7 @@ indentation. Shells and other programs keep their lines too; only trailing
 spaces and shared indentation go.
 
 **＋ Text** starts with the same clean text. Copy mode also uses this
-formatting for Codex text copied with Ctrl+C or Cmd+C.
+formatting for Codex and Antigravity text copied with Ctrl+C or Cmd+C.
 
 A terminal does not record where an agent wrapped a line, so Muxdeck compares
 each row with the width that the agent uses. These widths were measured with the

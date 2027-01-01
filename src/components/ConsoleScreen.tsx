@@ -3208,7 +3208,9 @@ export function ConsoleScreen({
           browserCopyMode={desktopCopyMode}
           onCopyModeScroll={scrollAgentKind === "codex" && pane?.alternate_on
             ? scrollApplication
-            : undefined}
+            : scrollAgentKind === "agy" && pane?.alternate_on === false
+              ? scrollTerminalLine
+              : undefined}
           noteSession={sessionName}
           onSelectionChange={setNoteSelection}
           layoutRefreshToken={[

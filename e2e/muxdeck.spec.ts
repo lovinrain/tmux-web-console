@@ -2488,6 +2488,95 @@ test("desktop Copy mode removes Copilot's right frame from the clipboard", async
   }
 });
 
+test("desktop Copy mode copies Antigravity text and scrolls its tmux history", async ({ context, page }) => {
+  const agySession = sessionName + "-agy-copy";
+  const paragraph = "AGY_COPY_START The terminal draws this paragraph on multiple rows. "
+    + "When copying the answer into a browser editor, it should keep all the words together "
+    + "and join the lines that were wrapped to fit the pane without adding extra indentation. AGY_COPY_END";
+  const fixture = [
+    "process.title = 'agy';",
+    "const paragraph = " + JSON.stringify(paragraph) + ";",
+    "const render = () => {",
+    "  const width = process.stdout.columns - 5;",
+    "  const lines = [''];",
+    "  for (const word of paragraph.split(' ')) {",
+    "    const line = lines.at(-1);",
+    "    if (line && line.length + word.length + 1 > width) lines.push(word);",
+    "    else lines[lines.length - 1] = line ? line + ' ' + word : word;",
+    "  }",
+    "  process.stdout.write('\\x1b[H' + lines.map(line => '\\x1b[2K  ' + line).join('\\r\\n') + '\\x1b[J');",
+    "};",
+    "process.stdout.write('\\x1b]2;Antigravity\\x07');",
+    "process.stdout.write(Array.from({ length: 100 }, (_, i) => 'AGY_HISTORY_' + i + '\\r\\n').join(''));",
+    "process.stdout.on('resize', render);",
+    "process.stdin.setRawMode(true);",
+    "process.stdin.resume();",
+    "render();",
+  ].join("\n");
+  const agyPane = execFileSync("tmux", [
+    ...tmux, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", agySession, "node", "-e", fixture,
+  ], { encoding: "utf8" }).trim();
+  const view = () => execFileSync("tmux", [
+    ...tmux, "display-message", "-p", "-t", agyPane, "#{pane_mode}:#{scroll_position}",
+  ], { encoding: "utf8" }).trim();
+  try {
+    const interactionFrames: string[] = [];
+    page.on("websocket", (socket) => {
+      if (!socket.url().includes("/ws/terminal")) return;
+      socket.on("framesent", ({ payload }) => {
+        if (!Buffer.isBuffer(payload)) return;
+        const input = payload.toString("latin1");
+        if (input === "\x03" || input.startsWith("\x1b[<") || input.startsWith("\x1b[M")) {
+          interactionFrames.push(input);
+        }
+      });
+    });
+    const readClipboard = () => page.evaluate(() => navigator.clipboard.readText());
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: E2E_ORIGIN });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/mux/session/" + agySession + "?tab=" + agySession);
+    await expect(page.locator(".console-shell")).toHaveAttribute("data-scroll-agent", "agy");
+
+    const rows = page.locator(".terminal-host .xterm-rows > div");
+    const start = rows.filter({ hasText: "AGY_COPY_START" });
+    const end = rows.filter({ hasText: "AGY_COPY_END" });
+    await expect(start).toBeVisible();
+    await expect(end).toBeVisible();
+    const copyMode = page.getByRole("button", { name: "Browser terminal copy mode" });
+    await copyMode.click();
+    await expect(copyMode).toHaveAttribute("aria-pressed", "true");
+
+    const from = (await start.boundingBox())!;
+    const to = (await end.boundingBox())!;
+    await page.mouse.move(from.x + 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width - 2, to.y + to.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.press("ControlOrMeta+C");
+    await expect.poll(readClipboard).toBe(paragraph);
+
+    expect(view()).toBe(":");
+    await page.mouse.wheel(0, -120);
+    await expect.poll(view).toBe("copy-mode:1");
+    await expect(copyMode).toHaveAttribute("aria-pressed", "true");
+
+    const earlierRow = rows.filter({ hasText: "AGY_HISTORY_" }).first();
+    await expect(earlierRow).toBeVisible();
+    const earlierText = (await earlierRow.textContent())!.match(/AGY_HISTORY_\d+/)![0];
+    const box = (await earlierRow.boundingBox())!;
+    await page.mouse.dblclick(box.x + 30, box.y + box.height / 2);
+    await page.keyboard.press("ControlOrMeta+C");
+    await expect.poll(readClipboard).toBe(earlierText);
+
+    await page.mouse.wheel(0, 120);
+    await expect.poll(view).toBe(":");
+    await expect(end).toBeVisible();
+    expect(interactionFrames).toEqual([]);
+  } finally {
+    execFileSync("tmux", [...tmux, "kill-session", "-t", "=" + agySession]);
+  }
+});
+
 test("saved workspace name can be edited in the top-left toolbar with session tabs hidden", async ({
   page,
   request,
