@@ -66,6 +66,7 @@ interface LiveTerminalProps {
   elementId?: string;
   ignoreSize: boolean;
   browserCopyMode?: boolean;
+  onCopyModeScroll?: (direction: "up" | "down") => Promise<boolean>;
   layoutSuspended?: boolean;
   layoutRefreshToken?: string;
   theme: TerminalThemeMode;
@@ -158,6 +159,7 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
     elementId = "muxdeck-active-console",
     ignoreSize,
     browserCopyMode = false,
+    onCopyModeScroll,
     layoutSuspended = false,
     layoutRefreshToken = "default",
     theme,
@@ -227,6 +229,8 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       }
     }, []);
     const browserCopyModeRef = useRef(browserCopyMode);
+    const copyModeScrollRef = useRef(onCopyModeScroll);
+    copyModeScrollRef.current = onCopyModeScroll;
     const openFilePathRef = useRef(onOpenFilePath);
     const copySelectionActiveRef = useRef(false);
     const copyWheelRemainderRef = useRef(0);
@@ -699,10 +703,16 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
       const replayedMouseEvents = new WeakSet<MouseEvent>();
 
       const handleCopy = (event: ClipboardEvent) => {
-        if (agentKindRef.current !== "copilot" || !event.clipboardData || !terminal.hasSelection()) return;
+        if (!event.clipboardData || !terminal.hasSelection()) return;
         const selection = terminal.getSelection();
-        const text = stripCopilotCopyBorder(terminal, selection);
-        if (text === selection) return;
+        const kind = agentKindRef.current;
+        let text = selection;
+        if (kind === "copilot") {
+          text = stripCopilotCopyBorder(terminal, selection);
+        } else if (kind === "codex" && browserCopyModeRef.current) {
+          text = selectionNoteText(terminal, kind);
+        }
+        if (!text || text === selection) return;
         event.clipboardData.setData("text/plain", text);
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -816,8 +826,15 @@ export const LiveTerminal = forwardRef<LiveTerminalHandle, LiveTerminalProps>(
             : event.deltaY / rowHeight;
         copyWheelRemainderRef.current += lineDelta;
         const wholeLines = Math.trunc(copyWheelRemainderRef.current);
-        if (wholeLines !== 0) {
-          copyWheelRemainderRef.current -= wholeLines;
+        if (wholeLines === 0) return;
+        copyWheelRemainderRef.current -= wholeLines;
+        const scrollApplication = copyModeScrollRef.current;
+        if (scrollApplication) {
+          if (copySelectionActiveRef.current) return;
+          // The application replaces the visible rows when it scrolls.
+          terminal.clearSelection();
+          void scrollApplication(wholeLines < 0 ? "up" : "down");
+        } else {
           terminal.scrollLines(wholeLines);
         }
       };

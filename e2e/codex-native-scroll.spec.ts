@@ -10,7 +10,7 @@ import { E2E_AUTH_PASSWORD, E2E_AUTH_USERNAME } from "./authFixture";
 // are synthetic; the provider is an unused loopback port and no prompt is sent.
 const binary = process.env.MUXDECK_NATIVE_CODEX_BINARY;
 const socket = process.env.MUXDECK_PLAYWRIGHT_TMUX_SOCKET || "";
-const session = `muxdeck-codex-scroll-${process.pid}`;
+let session = "";
 let directory = "";
 let pane = "";
 const tmux = (...args: string[]) => execFileSync("tmux", ["-L", socket, ...args], {
@@ -21,10 +21,13 @@ const capture = () => tmux("capture-pane", "-p", "-t", pane);
 // scrolling up. NaN fails both comparisons until a real row appears.
 const firstRow = () => Number(capture().match(/CODEX_ROW_(\d+)/)?.[1]);
 const draft = "DRAFT_SENTINEL_12345";
+const paragraph = "CLIPBOARD_START A terminal paints this paragraph on multiple rows when the answer is wider "
+  + "than the conversation. It should paste as one paragraph so that the recipient can read it without "
+  + "editing the newlines and spaces that come from the terminal layout. CLIPBOARD_END";
 
 test.skip(!binary, "Set MUXDECK_NATIVE_CODEX_BINARY to verify the installed Codex CLI");
 
-test.beforeAll(async () => {
+test.beforeEach(async () => {
   if (!/^muxdeck-playwright-[a-zA-Z0-9_-]+$/.test(socket)) {
     throw new Error("Native Codex checks require an isolated Playwright tmux socket");
   }
@@ -50,10 +53,17 @@ requires_openai_auth = false
 trust_level = "trusted"
 `, { mode: 0o600 });
   const identifier = randomUUID();
+  session = `muxdeck-codex-scroll-${process.pid}-${identifier.slice(0, 8)}`;
   const timestamp = new Date().toISOString();
   const sessions = join(fixtureHome, "sessions", ...timestamp.slice(0, 10).split("-"));
   mkdirSync(sessions, { recursive: true });
-  const answer = "```text\n" + Array.from({ length: 240 }, (_, index) => `CODEX_ROW_${String(index).padStart(3, "0")}`).join("\n") + "\n```";
+  const answer = [
+    "```text",
+    ...Array.from({ length: 240 }, (_, index) => `CODEX_ROW_${String(index).padStart(3, "0")}`),
+    "```",
+    "",
+    paragraph,
+  ].join("\n");
   const prompt = "Show the synthetic scrolling rows";
   const records = [
     { type: "session_meta", payload: { id: identifier, session_id: identifier, timestamp,
@@ -72,19 +82,23 @@ trust_level = "trusted"
   tmux("set-option", "-t", sessionId, "mouse", "off");
   const tmuxEnvironment = tmux("display-message", "-p", "-t", pane, "#{socket_path},#{pid},#{session_id}")
     .replace(/,\$(\d+)$/, ",$1");
+  // Seed tmux history before Codex opens the alternate screen.
   tmux("respawn-pane", "-k", "-t", pane, "-c", workspace, "env", "-i",
     `PATH=${process.env.PATH}`, `HOME=${process.env.HOME}`, "LANG=C.UTF-8",
     `TMUX=${tmuxEnvironment}`, `TMUX_PANE=${pane}`,
     "TERM=tmux-256color", "COLORTERM=truecolor", `CODEX_HOME=${fixtureHome}`,
+    "sh", "-c", 'seq 100; exec "$@"', "codex-fixture",
     binary!, "--no-daemon", "-C", workspace, "resume", identifier);
   await expect.poll(capture, { timeout: 15_000 }).toContain("CODEX_ROW_239");
   tmux("send-keys", "-t", pane, "-l", draft);
   await expect.poll(capture).toContain(draft);
 });
 
-test.afterAll(() => {
+test.afterEach(() => {
   if (pane) tmux("kill-session", "-t", `=${session}`);
   if (directory) rmSync(directory, { recursive: true, force: true });
+  pane = "";
+  directory = "";
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
@@ -144,3 +158,50 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.screenshot({ path: testInfo.outputPath("codex-native-scroll.png"), animations: "disabled" });
   });
 }
+
+test("real Codex Copy mode copies wrapped text and scrolls the conversation", async ({ context, page }) => {
+  expect((await context.request.post("/mux/api/auth/login", {
+    data: { username: E2E_AUTH_USERNAME, password: E2E_AUTH_PASSWORD },
+  })).ok()).toBe(true);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/mux/session/${session}?tab=${session}`);
+  await expect(page.locator(".connection-badge")).toContainText("Live");
+  await expect(page.locator(".console-shell")).toHaveAttribute("data-scroll-agent", "codex");
+
+  const rows = page.locator(".terminal-host .xterm-rows > div");
+  const from = rows.filter({ hasText: "CLIPBOARD_START" });
+  const to = rows.filter({ hasText: "CLIPBOARD_END" });
+  await expect(from).toBeVisible();
+  await expect(to).toBeVisible();
+  await expect(from).not.toContainText("CLIPBOARD_END");
+  const copyMode = page.getByRole("button", { name: "Browser terminal copy mode" });
+  await copyMode.click();
+  await expect(copyMode).toHaveAttribute("aria-pressed", "true");
+
+  const start = (await from.boundingBox())!;
+  const end = (await to.boundingBox())!;
+  await page.mouse.move(start.x + 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width - 2, end.y + end.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.press("ControlOrMeta+C");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 2000 })
+    .toBe(paragraph);
+
+  const before = firstRow();
+  expect(before).toBeGreaterThan(0);
+  await page.mouse.wheel(0, -120);
+  await expect.poll(firstRow).toBeLessThan(before);
+  const earlierText = `CODEX_ROW_${String(before - 1).padStart(3, "0")}`;
+  const earlierRow = rows.filter({ hasText: earlierText });
+  await expect(earlierRow).toBeVisible();
+  await expect(copyMode).toHaveAttribute("aria-pressed", "true");
+
+  const box = (await earlierRow.boundingBox())!;
+  await page.mouse.dblclick(box.x + 40, box.y + box.height / 2);
+  await page.keyboard.press("ControlOrMeta+C");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(earlierText);
+  expect(capture()).toContain(draft);
+  expect(tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}")).toBe("0");
+});

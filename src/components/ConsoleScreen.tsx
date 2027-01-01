@@ -3207,6 +3207,9 @@ export function ConsoleScreen({
           ignoreSize={ignoreSize}
           layoutSuspended={mobileInputDistractionFree}
           browserCopyMode={desktopCopyMode}
+          onCopyModeScroll={scrollAgentKind === "codex" && pane?.alternate_on
+            ? scrollApplication
+            : undefined}
           noteSession={sessionName}
           onSelectionChange={setNoteSelection}
           layoutRefreshToken={[

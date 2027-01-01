@@ -51,8 +51,8 @@ copy buttons, timing lines, and panels beside the conversation. Bullets become
 indentation. Shells and other programs keep their lines too; only trailing
 spaces and shared indentation go.
 
-**＋ Text** starts with the same clean text. Copying with Ctrl+C or Cmd+C still
-gives the text as it is on the screen.
+**＋ Text** starts with the same clean text. Copy mode also uses this
+formatting for Codex text copied with Ctrl+C or Cmd+C.
 
 A terminal does not record where an agent wrapped a line, so Muxdeck compares
 each row with the width that the agent uses. These widths were measured with the
